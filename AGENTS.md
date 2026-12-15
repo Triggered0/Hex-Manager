@@ -9,7 +9,14 @@
   - Rank `17` is Emerald+, equal to rank `16` (Emerald) + `11` (Diamond+).
   - Roles: 1 jungle, 2 support, 3 adc, 4 top, 5 mid (5 champions checked).
   - ARAM is queue `normal_aram` → rank `8`, role `6`.
-  - The overview has exactly one rune page per role. `[region][rank][role]` is `[entry, timestamp]`, and entry index 4 is the skill order, so the U.GG tab shows a single build.
+  - The overview has exactly one rune page per role. `[region][rank][role]` is `[entry, timestamp]`, and entry index 4 is the skill order.
+  - The U.GG tab's several pages come from `stats2.u.gg/lol/1.5/builds/{patch}/{queue}/{champ}/1.5.0.json` (`parseUggBuilds`). The overview's single page is the fallback.
+    - The file is ~3 MB (~435 KB gzip). From the client origin it took 1.25 s cold and 144 ms cached, with CORS working (2026-12-15).
+    - `[region][rank][role]` is the entry itself, not `[entry, timestamp]`. Block 0 is a list of keystones, each `[keystone, subStyle, wins, games, primaryStyle, [[primary, sub, perks[6], wins, games], ...]]`.
+    - Neither the keystones nor the pages come sorted.
+    - Shards are not in that block, so they come from the overview. `/runes/` returns 403.
+    - U.GG's overview page is not the most played page. For Ahri mid it had 9997 games, while the most played page had 53271, so the U.GG tab's first build differs from u.gg's recommendation.
+    - Fixtures keep only block 0 of one role slice.
   - U.GG perk ids come unordered, so every page goes through `orderPerks` (perkstyles slot order) before it is applied.
 - The queue is read from `/lol-gameflow/v1/session` → `gameData.queue`. The champ-select session also carries `queueId` (3140 in Practice Tool, checked live on 2026-12-15).
 - `Utils.LCU.observe` callbacks get `{ data, eventType, uri }` from both delivery paths. Pengu's `ctx.socket.observe` already passes that event, so `_subscribe` must not wrap it again. Wrapping it put the event object in `e.data` and left Auto Rune's `currentPhase` stuck as an object, so the widget never appeared (measured 2026-12-15).

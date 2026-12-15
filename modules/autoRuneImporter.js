@@ -15,7 +15,9 @@ import {
     parseOpgg,
     parseRiotRecommended,
     parseUgg,
+    parseUggBuilds,
     uggBuildUrl,
+    uggBuildsUrl,
     uggMainPosition,
     uggPatches
 } from './autoRune/sources.js';
@@ -235,7 +237,12 @@ async function fetchUggBuilds(champId, position) {
     for (const patch of uggPatchList.slice(0, 2)) {
         const json = await fetchJson(uggBuildUrl(patch, champId, position)).catch(() => null);
         if (!json) continue;
-        const builds = parseUgg(json, { styles, position: position || uggMainPosition(json) });
+        const pos = position || uggMainPosition(json);
+        // The builds payload has every page but no shards; on failure keep the overview's single page.
+        const buildsJson = await fetchJson(uggBuildsUrl(patch, champId, position)).catch(() => null);
+        const many = parseUggBuilds(buildsJson, json, { styles, position: pos });
+        if (many.length) return many;
+        const builds = parseUgg(json, { styles, position: pos });
         if (builds.length) return builds;
     }
     return [];

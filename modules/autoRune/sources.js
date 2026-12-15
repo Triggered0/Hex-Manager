@@ -43,9 +43,18 @@ export function opggBuildUrl(champId, position) {
     return `https://lol-api-champion.op.gg/api/global/champions/ranked/${champId}/${OPGG_POSITION[position]}`;
 }
 
-export function uggBuildUrl(patch, champId, position) {
+function uggUrl(kind, patch, champId, position) {
     const queue = position === 'ARAM' ? 'normal_aram' : 'ranked_solo_5x5';
-    return `https://stats2.u.gg/lol/1.5/overview/${patch}/${queue}/${champId}/1.5.0.json`;
+    return `https://stats2.u.gg/lol/1.5/${kind}/${patch}/${queue}/${champId}/1.5.0.json`;
+}
+
+export function uggBuildUrl(patch, champId, position) {
+    return uggUrl('overview', patch, champId, position);
+}
+
+// ~3 MB (~435 KB gzip) per champion: every rune page U.GG saw, grouped by keystone.
+export function uggBuildsUrl(patch, champId, position) {
+    return uggUrl('builds', patch, champId, position);
 }
 
 // Newest patch keys first, e.g. ['16_24', '16_23', ...].
@@ -206,24 +215,17 @@ export function parseOpgg(json, { styles, position, limit = 4 } = {}) {
     return builds;
 }
 
-/**
- * U.GG overview payload -> one raw build (U.GG's recommended page) for the
- * position, world region; Emerald+ for ranked, all ranks for ARAM.
- */
-export function parseUgg(json, { styles, position } = {}) {
+// Overview and builds payloads share the [region][rank][role] layout.
+function uggRoleSlice(json, position) {
     const isAram = position === 'ARAM';
     const rank = isAram ? UGG_RANK_OVERALL : UGG_RANK_EMERALD_PLUS;
     const role = isAram ? UGG_ARAM_ROLE : UGG_ROLE[position];
-    const entry = role ? json?.[UGG_REGION_WORLD]?.[rank]?.[role]?.[0] : null;
-    if (!Array.isArray(entry)) return [];
+    return role ? json?.[UGG_REGION_WORLD]?.[rank]?.[role] : null;
+}
 
-    const [runeBlock, spellBlock, starterBlock, coreBlock, , lateBlock, overall, , shardBlock] = entry;
-    if (!Array.isArray(runeBlock) || !Array.isArray(shardBlock)) return [];
-
-    const [runeGames, runeWins, primaryStyleId, subStyleId, perkIds] = runeBlock;
-    const perks = orderPerks(styles, primaryStyleId, subStyleId, perkIds, shardBlock[2]);
-    if (!perks) return [];
-
+// Spells and items from an overview entry: per champion and role, shared by every page.
+function uggSpellsAndItems(entry) {
+    const [, spellBlock, starterBlock, coreBlock, , lateBlock] = entry;
     const spells = Array.isArray(spellBlock?.[2]) ? spellBlock[2].map(Number) : [];
     const coreIds = Array.isArray(coreBlock?.[2]) ? coreBlock[2].map(Number) : [];
     const lateIds = [];
@@ -232,6 +234,31 @@ export function parseUgg(json, { styles, position } = {}) {
         const id = Number(best?.[0]);
         if (id > 0 && !coreIds.includes(id) && !lateIds.includes(id)) lateIds.push(id);
     }
+    return {
+        spells: spells.length === 2 ? spells : null,
+        items: {
+            starter: Array.isArray(starterBlock?.[2]) ? starterBlock[2].map(Number) : [],
+            core: coreIds,
+            boots: [],
+            late: lateIds
+        }
+    };
+}
+
+/**
+ * U.GG overview payload -> one raw build (U.GG's recommended page) for the
+ * position, world region; Emerald+ for ranked, all ranks for ARAM.
+ */
+export function parseUgg(json, { styles, position } = {}) {
+    const entry = uggRoleSlice(json, position)?.[0];
+    if (!Array.isArray(entry)) return [];
+
+    const [runeBlock, , , , , , overall, , shardBlock] = entry;
+    if (!Array.isArray(runeBlock) || !Array.isArray(shardBlock)) return [];
+
+    const [runeGames, runeWins, primaryStyleId, subStyleId, perkIds] = runeBlock;
+    const perks = orderPerks(styles, primaryStyleId, subStyleId, perkIds, shardBlock[2]);
+    if (!perks) return [];
 
     // overall = [wins, games] for the champion in this role; runeBlock = [games, wins, ...].
     const totalGames = Number(overall?.[1]) || 0;
@@ -242,17 +269,69 @@ export function parseUgg(json, { styles, position } = {}) {
         primaryStyleId: Number(primaryStyleId),
         subStyleId: Number(subStyleId),
         selectedPerkIds: perks,
-        spells: spells.length === 2 ? spells : null,
         winRate: percent(runeWins, runeGames),
         pickRate: totalGames ? percent(runeGames, totalGames) : null,
         games: Number(runeGames) || null,
-        items: {
-            starter: Array.isArray(starterBlock?.[2]) ? starterBlock[2].map(Number) : [],
-            core: coreIds,
-            boots: [],
-            late: lateIds
-        }
+        ...uggSpellsAndItems(entry)
     }];
+}
+
+// Keystones under this share of the role's games are dropped; the top one always stays.
+const UGG_MIN_PICK_RATE = 1;
+
+/**
+ * U.GG builds + overview payloads -> one raw build for each of the `limit`
+ * most played keystones (keystone and secondary style): its most played legal
+ * page with that page's own games and wins. The builds payload carries no shards,
+ * so shards, spells and items come from the overview. Returns [] when either
+ * payload lacks the role, so the caller can fall back to parseUgg.
+ */
+export function parseUggBuilds(buildsJson, overviewJson, { styles, position, limit = 4 } = {}) {
+    const keystones = uggRoleSlice(buildsJson, position)?.[0];
+    const entry = uggRoleSlice(overviewJson, position)?.[0];
+    const shards = Array.isArray(entry) ? entry[8]?.[2] : null;
+    if (!Array.isArray(keystones) || !Array.isArray(shards)) return [];
+
+    // Keystone row: [keystone, subStyle, wins, games, primaryStyle, pages];
+    // page: [primaryStyle, subStyle, perks[6], wins, games]. Neither level is sorted.
+    const totalGames = keystones.reduce((sum, k) => sum + (Number(k?.[3]) || 0), 0);
+    const shared = uggSpellsAndItems(entry);
+    const byGames = (a, b) => (Number(b?.[3]) || 0) - (Number(a?.[3]) || 0);
+    const pageByGames = (a, b) => (Number(b?.[4]) || 0) - (Number(a?.[4]) || 0);
+
+    const builds = [];
+    const seen = new Set();
+    for (const keystone of keystones.slice().sort(byGames)) {
+        if (!Array.isArray(keystone?.[5])) continue;
+        for (const page of keystone[5].slice().sort(pageByGames)) {
+            const [primaryStyleId, subStyleId, perkIds, wins, games] = page;
+            const perks = orderPerks(styles, primaryStyleId, subStyleId, perkIds, shards);
+            if (!perks) continue;
+            const pickRate = percent(games, totalGames);
+            if (builds.length && pickRate < UGG_MIN_PICK_RATE) break;
+            const key = perks.join(',');
+            if (!seen.has(key)) {
+                seen.add(key);
+                builds.push({
+                    source: 'ugg',
+                    position,
+                    primaryStyleId: Number(primaryStyleId),
+                    subStyleId: Number(subStyleId),
+                    selectedPerkIds: perks,
+                    winRate: percent(wins, games),
+                    pickRate,
+                    games: Number(games) || null,
+                    ...shared
+                });
+            }
+            break;
+        }
+        if (builds.length >= limit) break;
+    }
+    // A keystone's best page can trail the next keystone's: list by the games shown.
+    builds.sort((a, b) => b.games - a.games);
+    builds.forEach((b, i) => { b.variant = i; });
+    return builds;
 }
 
 /**

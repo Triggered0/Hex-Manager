@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
     parseOpgg,
     parseUgg,
+    parseUggBuilds,
     parseRiotRecommended,
     orderPerks,
     isValidPage,
@@ -12,7 +13,8 @@ import {
     uggMainPosition,
     normalizePosition,
     opggBuildUrl,
-    uggBuildUrl
+    uggBuildUrl,
+    uggBuildsUrl
 } from '../modules/autoRune/sources.js';
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`./fixtures/autoRune/${name}`, import.meta.url), 'utf8'));
@@ -69,6 +71,24 @@ for (const [champ, position, opggPos] of RANKED) {
         assert.ok(builds[0].items.core.length > 0);
     });
 
+    test(`U.GG builds ${champ} ${position}: one legal page per keystone, real stats, overview shards`, () => {
+        const overview = fixture(`ugg_ranked_${champ}.json`);
+        const builds = parseUggBuilds(fixture(`ugg_builds_ranked_${champ}.json`), overview, { styles, position });
+        const [recommended] = parseUgg(overview, { styles, position });
+        assert.ok(builds.length >= 2 && builds.length <= 4, `got ${builds.length} builds`);
+        assert.equal(new Set(builds.map(b => `${b.selectedPerkIds[0]}/${b.subStyleId}`)).size, builds.length, 'distinct keystones');
+        builds.forEach((b, i) => {
+            assertLegalPage(b);
+            assert.equal(b.variant, i);
+            assert.equal(b.position, position);
+            assert.deepEqual(b.selectedPerkIds.slice(6), recommended.selectedPerkIds.slice(6), 'shards from the overview');
+            assert.deepEqual(b.spells, recommended.spells);
+            assert.ok(b.winRate > 30 && b.winRate < 70, `win rate ${b.winRate}`);
+            assert.ok(b.pickRate >= 1, `pick rate ${b.pickRate}`);
+            if (i) assert.ok(b.games <= builds[i - 1].games, 'sorted by games');
+        });
+    });
+
     test(`U.GG ${champ}: main position is ${position}`, () => {
         assert.equal(uggMainPosition(fixture(`ugg_ranked_${champ}.json`)), position);
     });
@@ -86,6 +106,38 @@ test('ARAM payloads parse for both sources', () => {
     const ugg = parseUgg(fixture('ugg_aram_103.json'), { styles, position: 'ARAM' });
     assert.ok(opgg.length >= 1 && ugg.length === 1);
     [...opgg, ...ugg].forEach(assertLegalPage);
+});
+
+test('U.GG builds: Ahri mid pages carry the raw page counts', () => {
+    const builds = parseUggBuilds(fixture('ugg_builds_ranked_103.json'), fixture('ugg_ranked_103.json'), { styles, position: 'MIDDLE' });
+    // Raw rows: [8100, 8200, [8112,8106,8139,8140,8210,8226], 27065, 53271], [8200, 8100, [8992,...], 3927, 7722],
+    // [8100, 8300, [8112,8106,8139,8140,8345,8347], 2014, 4126], [8100, 8400, [8112,8106,8139,8140,8451,8473], 1310, 2515]; keystone games sum to 98524.
+    assert.deepEqual(builds.map(b => [b.selectedPerkIds[0], b.subStyleId, b.games]), [
+        [8112, 8200, 53271], [8992, 8100, 7722], [8112, 8300, 4126], [8112, 8400, 2515]
+    ]);
+    // 8226 Manaflow Band is Sorcery slot 1, 8210 Transcendence slot 2.
+    assert.deepEqual(builds[0].selectedPerkIds, [8112, 8139, 8140, 8106, 8226, 8210, 5005, 5008, 5001]);
+    assert.equal(builds[0].winRate, 50.8);
+    assert.equal(builds[0].pickRate, 54.1);
+    assert.equal(builds[3].winRate, 52.1);
+});
+
+test('U.GG builds: keystones under 1% of the role games are dropped, limit holds', () => {
+    // Ahri mid has 7 keystones; the other 3 have 419, 365 and 275 of 98524 games on their best page.
+    const args = [fixture('ugg_builds_ranked_103.json'), fixture('ugg_ranked_103.json')];
+    assert.equal(parseUggBuilds(...args, { styles, position: 'MIDDLE', limit: 99 }).length, 4);
+    assert.equal(parseUggBuilds(...args, { styles, position: 'MIDDLE', limit: 2 }).length, 2);
+});
+
+test('U.GG builds: ARAM parses, missing data returns [] for the overview fallback', () => {
+    const aram = parseUggBuilds(fixture('ugg_builds_aram_103.json'), fixture('ugg_aram_103.json'), { styles, position: 'ARAM' });
+    assert.ok(aram.length >= 2);
+    aram.forEach(assertLegalPage);
+    const overview = fixture('ugg_ranked_103.json');
+    assert.deepEqual(parseUggBuilds(null, overview, { styles, position: 'MIDDLE' }), []);
+    assert.deepEqual(parseUggBuilds({}, overview, { styles, position: 'MIDDLE' }), []);
+    assert.deepEqual(parseUggBuilds(fixture('ugg_builds_ranked_103.json'), null, { styles, position: 'MIDDLE' }), [], 'no shards without the overview');
+    assert.deepEqual(parseUggBuilds(fixture('ugg_builds_ranked_103.json'), overview, { styles, position: 'TOP' }), [], 'role not in the fixture');
 });
 
 test('U.GG unordered perks are put in slot order', () => {
@@ -127,4 +179,5 @@ test('positions, patches and URLs', () => {
     assert.equal(opggBuildUrl(103, 'UTILITY'), 'https://lol-api-champion.op.gg/api/global/champions/ranked/103/SUPPORT');
     assert.equal(opggBuildUrl(103, 'ARAM'), 'https://lol-api-champion.op.gg/api/global/champions/aram/103/NONE');
     assert.equal(uggBuildUrl('16_24', 103, 'ARAM'), 'https://stats2.u.gg/lol/1.5/overview/16_24/normal_aram/103/1.5.0.json');
+    assert.equal(uggBuildsUrl('16_24', 103, 'MIDDLE'), 'https://stats2.u.gg/lol/1.5/builds/16_24/ranked_solo_5x5/103/1.5.0.json');
 });
