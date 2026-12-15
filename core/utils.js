@@ -1186,9 +1186,11 @@ const LCU = {
         if (this._subscribed.has(uri)) return;
         this._subscribed.add(uri);
         const ctx = this._ctx;
-        const listener = (data) => {
+        // Pengu's socket.observe already passes the LCU event ({ data, eventType, uri }), the
+        // same shape the native WAMP socket dispatches; wrapping it again hides the payload.
+        const listener = (event) => {
             if (this._ctx !== ctx) return;
-            this._dispatch(uri, { uri, data, eventType: 'Update' });
+            this._dispatch(uri, event);
         };
         let subscription;
         try {
