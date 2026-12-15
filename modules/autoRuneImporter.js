@@ -1,11 +1,24 @@
 /**
  * @name Hex-AutoRuneImporter
- * @version 2.4.0
+ * @version 3.0.0
  * @author Triggered0
- * @description Advanced Multi-Source Auto Rune & Spells Importer featuring 12 sources with authentic brand logos (official Riot Games Fist in Riot Red, Blitz Hexagon, OP.GG, U.GG, Porofessor, etc.), position memory, widget scaling & opacity, smart auto-collapse, Hextech audio chime, jungler Smite auto-handling, and ARAM/Arena mode awareness.
+ * @description Imports rune pages, summoner spells and item sets in champ select from real OP.GG and U.GG statistics or Riot's recommended pages, through a draggable build selector widget.
  * @link https://github.com/Triggered0/Hex-Manager
  */
 import Utils, { t } from '../core/utils.js';
+import {
+    OPGG_CHAMPION_LIST_URL,
+    UGG_VERSIONS_URL,
+    normalizePosition,
+    opggBuildUrl,
+    opggMainPosition,
+    parseOpgg,
+    parseRiotRecommended,
+    parseUgg,
+    uggBuildUrl,
+    uggMainPosition,
+    uggPatches
+} from './autoRune/sources.js';
 
 const MODULE_KEY = 'autoRuneImporter';
 
@@ -15,8 +28,8 @@ let autoApplyOnLock = false;
 let importSpells = true;
 let importItemSets = true;
 let flashKeyPreference = 'D'; // 'D' | 'F' | 'keep'
-let defaultSource = 'riot';
-let enabledSources = ['riot', 'opgg', 'ugg', 'porofessor', 'blitz', 'lolalytics', 'mobalytics', 'probuilds', 'metasrc', 'championgg', 'runeslol', 'zargg'];
+let defaultSource = 'opgg';
+let enabledSources = ['opgg', 'ugg', 'riot'];
 let showWidget = true;
 
 // QoL Options
@@ -30,14 +43,16 @@ let savedPosition = null; // { x, y }
 
 let sessionUnsub = null;
 let gameflowUnsub = null;
-let currentSession = null;
 let currentChampionId = 0;
 let currentPosition = '';
 let currentQueueId = 0;
-let activeSource = 'riot';
+let currentGameMode = '';
+let queueInfoPromise = Promise.resolve();
+let activeSource = 'opgg';
 let currentBuilds = [];
 let appliedBuildId = null;
-let autoAppliedForGame = false;
+// Champion the current game was auto-applied for; ARAM rerolls and swaps change it after lock.
+let autoAppliedChampionId = 0;
 let lastGameId = null;
 let widgetElement = null;
 let isWidgetCollapsed = false;
@@ -55,35 +70,12 @@ const PERK_STYLES = {
     8400: { id: 8400, name: 'Resolve', iconPath: '/lol-game-data/assets/v1/perk-images/Styles/7204_Resolve.png', color: '#a1d354' }
 };
 
-const KEYSTONES = {
-    8005: { id: 8005, name: 'Press the Attack', icon: '/lol-game-data/assets/v1/perk-images/Styles/Precision/PressTheAttack/PressTheAttack.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/precision/presstheattack/presstheattack.png' },
-    8008: { id: 8008, name: 'Lethal Tempo', icon: '/lol-game-data/assets/v1/perk-images/Styles/Precision/LethalTempo/LethalTempoTemp.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/precision/lethaltempo/lethaltempotemp.png' },
-    8010: { id: 8010, name: 'Conqueror', icon: '/lol-game-data/assets/v1/perk-images/Styles/Precision/Conqueror/Conqueror.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/precision/conqueror/conqueror.png' },
-    8021: { id: 8021, name: 'Fleet Footwork', icon: '/lol-game-data/assets/v1/perk-images/Styles/Precision/FleetFootwork/FleetFootwork.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/precision/fleetfootwork/fleetfootwork.png' },
-    8112: { id: 8112, name: 'Electrocute', icon: '/lol-game-data/assets/v1/perk-images/Styles/Domination/Electrocute/Electrocute.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/domination/electrocute/electrocute.png' },
-    8124: { id: 8124, name: 'Predator', icon: '/lol-game-data/assets/v1/perk-images/Styles/Domination/Predator/Predator.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/domination/predator/predator.png' },
-    8128: { id: 8128, name: 'Dark Harvest', icon: '/lol-game-data/assets/v1/perk-images/Styles/Domination/DarkHarvest/DarkHarvest.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/domination/darkharvest/darkharvest.png' },
-    9923: { id: 9923, name: 'Hail of Blades', icon: '/lol-game-data/assets/v1/perk-images/Styles/Domination/HailOfBlades/HailOfBlades.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/domination/hailofblades/hailofblades.png' },
-    8214: { id: 8214, name: 'Summon Aery', icon: '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/SummonAery/SummonAery.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/sorcery/summonaery/summonaery.png' },
-    8229: { id: 8229, name: 'Arcane Comet', icon: '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/sorcery/arcanecomet/arcanecomet.png' },
-    8230: { id: 8230, name: 'Phase Rush', icon: '/lol-game-data/assets/v1/perk-images/Styles/Sorcery/PhaseRush/PhaseRush.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/sorcery/phaserush/phaserush.png' },
-    8437: { id: 8437, name: 'Grasp of the Undying', icon: '/lol-game-data/assets/v1/perk-images/Styles/Resolve/GraspOfTheUndying/GraspOfTheUndying.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/resolve/graspoftheundying/graspoftheundying.png' },
-    8439: { id: 8439, name: 'Aftershock', icon: '/lol-game-data/assets/v1/perk-images/Styles/Resolve/VeteranAftershock/VeteranAftershock.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/resolve/veteranaftershock/veteranaftershock.png' },
-    8465: { id: 8465, name: 'Guardian', icon: '/lol-game-data/assets/v1/perk-images/Styles/Resolve/Guardian/Guardian.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/resolve/guardian/guardian.png' },
-    8351: { id: 8351, name: 'Glacial Augment', icon: '/lol-game-data/assets/v1/perk-images/Styles/Inspiration/GlacialAugment/GlacialAugment.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/inspiration/glacialaugment/glacialaugment.png' },
-    8360: { id: 8360, name: 'Unsealed Spellbook', icon: '/lol-game-data/assets/v1/perk-images/Styles/Inspiration/UnsealedSpellbook/UnsealedSpellbook.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/inspiration/unsealedspellbook/unsealedspellbook.png' },
-    8369: { id: 8369, name: 'First Strike', icon: '/lol-game-data/assets/v1/perk-images/Styles/Inspiration/FirstStrike/FirstStrike.png', cdn: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/inspiration/firststrike/firststrike.png' }
-};
-
 function getKeystoneInfo(perkId, fallbackStyleId) {
-    const id = Number(perkId);
-    if (KEYSTONES[id]) return KEYSTONES[id];
-    const style = getStyleInfo(fallbackStyleId);
+    const perk = perksById.get(Number(perkId));
     return {
-        id: id || 0,
-        name: 'Keystone',
-        icon: style.iconPath || '',
-        cdn: ''
+        id: Number(perkId) || 0,
+        name: perk?.name || 'Keystone',
+        icon: perk?.iconPath || getStyleInfo(fallbackStyleId).iconPath || ''
     };
 }
 
@@ -100,93 +92,25 @@ const SUMMONER_SPELLS = {
     32: { id: 32, name: 'Mark', icon: '/lol-game-data/assets/v1/summoner-spells/32.png', cdn: 'https://ddragon.leagueoflegends.com/cdn/14.18.1/img/spell/SummonerSnowball.png' }
 };
 
-// Authentic official provider logos (Official League of Legends Gold Crest & Blitz Hex Badge with transparent backgrounds)
 export const ALL_SOURCES = [
-    {
-        id: 'riot',
-        name: 'Riot',
-        domain: 'leagueoflegends.com',
-        desc: 'Riot Recommended (LCU)',
-        badge: 'Official',
-        customHtml: `<svg role="img" viewBox="0 0 24 24" width="14" height="14" fill="#c8aa6e" style="flex-shrink:0;"><title>League of Legends</title><path d="m1.912 0 1.212 2.474v19.053L1.912 24h14.73l1.337-4.682H8.33V0ZM12 1.516c-.913 0-1.798.112-2.648.312v1.74a9.738 9.738 0 0 1 2.648-.368c5.267 0 9.536 4.184 9.536 9.348a9.203 9.203 0 0 1-2.3 6.086l-.273.954-.602 2.112c2.952-1.993 4.89-5.335 4.89-9.122C23.25 6.468 18.213 1.516 12 1.516Zm0 2.673c-.924 0-1.814.148-2.648.414v13.713h8.817a8.246 8.246 0 0 0 2.36-5.768c0-4.617-3.818-8.359-8.529-8.359zM2.104 7.312A10.858 10.858 0 0 0 .75 12.576c0 1.906.492 3.7 1.355 5.266z"/></svg>`
-    },
     {
         id: 'opgg',
         name: 'OP.GG',
         domain: 'op.gg',
-        desc: 'OP.GG Emerald+ Meta',
-        badge: 'KR / High Elo'
+        desc: 'OP.GG Emerald+ statistics (global)'
     },
     {
         id: 'ugg',
         name: 'U.GG',
         domain: 'u.gg',
-        desc: 'U.GG Tier List Meta',
-        badge: 'Tier List'
+        desc: 'U.GG Emerald+ statistics (world)'
     },
     {
-        id: 'porofessor',
-        name: 'Porofessor',
-        domain: 'porofessor.gg',
-        desc: 'Porofessor Pro Builds',
-        badge: 'Pro Play'
-    },
-    {
-        id: 'blitz',
-        name: 'Blitz',
-        domain: 'blitz.gg',
-        desc: 'Blitz.gg Auto Builds',
-        badge: 'Esports',
-        customHtml: `<svg viewBox="0 0 32 32" width="14" height="14" fill="none" style="flex-shrink:0;"><path d="M16 2L28 8.9v14.2L16 30L4 23.1V8.9L16 2z" fill="#EB0400"/><path d="M17.5 7.5L10 17h5v7.5l7.5-9.5h-5V7.5z" fill="#FFFFFF"/></svg>`
-    },
-    {
-        id: 'lolalytics',
-        name: 'LoLalytics',
-        domain: 'lolalytics.com',
-        desc: 'LoLalytics Diamond+ Analytics',
-        badge: 'Deep Stats'
-    },
-    {
-        id: 'mobalytics',
-        name: 'Mobalytics',
-        domain: 'mobalytics.gg',
-        desc: 'Mobalytics GPI Meta Tier',
-        badge: 'Meta Tier'
-    },
-    {
-        id: 'probuilds',
-        name: 'ProBuilds',
-        domain: 'probuilds.net',
-        desc: 'Pro Player SoloQ Builds',
-        badge: 'Pro Match'
-    },
-    {
-        id: 'metasrc',
-        name: 'MetaSRC',
-        domain: 'metasrc.com',
-        desc: 'MetaSRC Ranked & ARAM Engine',
-        badge: 'Meta Engine'
-    },
-    {
-        id: 'championgg',
-        name: 'Champion.gg',
-        domain: 'champion.gg',
-        desc: 'Champion.gg Statistical Aggregator',
-        badge: 'Aggregator'
-    },
-    {
-        id: 'runeslol',
-        name: 'Runes.lol',
-        domain: 'runes.lol',
-        desc: 'Runes.lol OTP Specialty Builds',
-        badge: 'OTP Pick'
-    },
-    {
-        id: 'zargg',
-        name: 'ZAR.gg',
-        domain: 'zar.gg',
-        desc: 'ZAR.gg Tactical In-Game Builds',
-        badge: 'Tactical'
+        id: 'riot',
+        name: 'Riot',
+        domain: 'leagueoflegends.com',
+        desc: 'Riot recommended pages (client)',
+        customHtml: `<svg role="img" viewBox="0 0 24 24" width="14" height="14" fill="#c8aa6e" style="flex-shrink:0;"><title>League of Legends</title><path d="m1.912 0 1.212 2.474v19.053L1.912 24h14.73l1.337-4.682H8.33V0ZM12 1.516c-.913 0-1.798.112-2.648.312v1.74a9.738 9.738 0 0 1 2.648-.368c5.267 0 9.536 4.184 9.536 9.348a9.203 9.203 0 0 1-2.3 6.086l-.273.954-.602 2.112c2.952-1.993 4.89-5.335 4.89-9.122C23.25 6.468 18.213 1.516 12 1.516Zm0 2.673c-.924 0-1.814.148-2.648.414v13.713h8.817a8.246 8.246 0 0 0 2.36-5.768c0-4.617-3.818-8.359-8.529-8.359zM2.104 7.312A10.858 10.858 0 0 0 .75 12.576c0 1.906.492 3.7 1.355 5.266z"/></svg>`
     }
 ];
 
@@ -202,12 +126,14 @@ function loadSettings() {
     importSpells = Utils.Store.get(MODULE_KEY, 'importSpells') ?? true;
     importItemSets = Utils.Store.get(MODULE_KEY, 'importItemSets') ?? true;
     flashKeyPreference = Utils.Store.get(MODULE_KEY, 'flashKey') || 'D';
-    defaultSource = Utils.Store.get(MODULE_KEY, 'source') || 'riot';
-    enabledSources = Utils.Store.get(MODULE_KEY, 'enabledSources') || ALL_SOURCES.map(s => s.id);
-    if (!Array.isArray(enabledSources) || enabledSources.length === 0) {
-        enabledSources = ALL_SOURCES.map(s => s.id);
-    }
-    activeSource = enabledSources.includes(defaultSource) ? defaultSource : (enabledSources[0] || 'riot');
+    defaultSource = Utils.Store.get(MODULE_KEY, 'source') || 'opgg';
+    // Stored ids may name sources that no longer exist (blitz, lolalytics, ...).
+    const knownIds = ALL_SOURCES.map(src => src.id);
+    if (!knownIds.includes(defaultSource)) defaultSource = 'opgg';
+    const storedSources = Utils.Store.get(MODULE_KEY, 'enabledSources');
+    enabledSources = Array.isArray(storedSources) ? storedSources.filter(id => knownIds.includes(id)) : [];
+    if (enabledSources.length === 0) enabledSources = knownIds.slice();
+    activeSource = enabledSources.includes(defaultSource) ? defaultSource : enabledSources[0];
     showWidget = Utils.Store.get(MODULE_KEY, 'showWidget') ?? true;
     isWidgetCollapsed = Utils.Store.get(MODULE_KEY, 'widgetCollapsed') ?? false;
 
@@ -264,829 +190,314 @@ function playHextechChime() {
 }
 
 // ---------------------------------------------------------
-// Multi-Source Build Fetching Engine
+// Build Data (OP.GG, U.GG, Riot recommended pages)
 // ---------------------------------------------------------
 
-function getDefaultArchetypeBuilds(position = '') {
-    const posName = (position || '').toUpperCase();
-    let sp1 = 4; // Flash
-    let sp2 = 14; // Ignite
+const FETCH_TIMEOUT_MS = 6000;
+let perkStylesData = null;
+let perksById = new Map();
+let uggPatchList = null;
+let opggChampionList = null;
 
-    if (aramModeHandling && (currentQueueId === 450 || posName === 'ARAM' || posName === 'HA')) {
-        sp1 = 4;
-        sp2 = 32; // Snowball
-    } else if (junglerSmiteHandling && (posName === 'JUNGLE' || posName === 'JGL')) {
-        sp1 = 4;
-        sp2 = 11; // Smite
-    } else if (posName === 'TOP') {
-        sp2 = 12; // TP
-    } else if (posName === 'BOTTOM' || posName === 'ADC') {
-        sp2 = 7; // Heal
-    } else if (posName === 'UTILITY' || posName === 'SUPPORT') {
-        sp2 = 14; // Ignite
-    }
-
-    const precisionStyle = getStyleInfo(8000);
-    const resolveStyle = getStyleInfo(8400);
-    const dominationStyle = getStyleInfo(8100);
-    const sorceryStyle = getStyleInfo(8200);
-
-    const conqKs = getKeystoneInfo(8010, 8000);
-    const electKs = getKeystoneInfo(8112, 8100);
-    const cometKs = getKeystoneInfo(8229, 8200);
-
-    return [
-        {
-            id: 'arch-conq',
-            source: 'riot',
-            sourceLabel: 'Riot Recommended',
-            name: 'Conqueror (Resolve)',
-            position: posName,
-            primaryStyleId: 8000,
-            subStyleId: 8400,
-            selectedPerkIds: [8010, 9104, 9105, 8299, 8444, 8453, 5008, 5008, 5011],
-            keystoneId: 8010,
-            keystoneName: conqKs.name,
-            keystoneIcon: conqKs.icon,
-            keystoneCdn: conqKs.cdn,
-            primaryStyleIcon: precisionStyle.iconPath,
-            subStyleIcon: resolveStyle.iconPath,
-            primaryStyleName: precisionStyle.name,
-            subStyleName: resolveStyle.name,
-            primaryColor: precisionStyle.color,
-            summonerSpell1: sp1,
-            summonerSpell2: sp2,
-            winRate: null,
-            pickRate: null,
-            tag: 'RECOMMENDED'
-        },
-        {
-            id: 'arch-elect',
-            source: 'riot',
-            sourceLabel: 'Riot Recommended',
-            name: 'Electrocute (Precision)',
-            position: posName,
-            primaryStyleId: 8100,
-            subStyleId: 8000,
-            selectedPerkIds: [8112, 8143, 8138, 8106, 8009, 8014, 5008, 5008, 5011],
-            keystoneId: 8112,
-            keystoneName: electKs.name,
-            keystoneIcon: electKs.icon,
-            keystoneCdn: electKs.cdn,
-            primaryStyleIcon: dominationStyle.iconPath,
-            subStyleIcon: precisionStyle.iconPath,
-            primaryStyleName: dominationStyle.name,
-            subStyleName: precisionStyle.name,
-            primaryColor: dominationStyle.color,
-            summonerSpell1: sp1,
-            summonerSpell2: sp2,
-            winRate: null,
-            pickRate: null,
-            tag: 'BURST / AGGRO'
-        },
-        {
-            id: 'arch-comet',
-            source: 'riot',
-            sourceLabel: 'Riot Recommended',
-            name: 'Arcane Comet (Inspiration)',
-            position: posName,
-            primaryStyleId: 8200,
-            subStyleId: 8300,
-            selectedPerkIds: [8229, 8226, 8210, 8237, 8304, 8345, 5008, 5008, 5011],
-            keystoneId: 8229,
-            keystoneName: cometKs.name,
-            keystoneIcon: cometKs.icon,
-            keystoneCdn: cometKs.cdn,
-            primaryStyleIcon: sorceryStyle.iconPath,
-            subStyleIcon: '/lol-game-data/assets/v1/perk-images/Styles/7203_Whimsy.png',
-            primaryStyleName: sorceryStyle.name,
-            subStyleName: 'Inspiration',
-            primaryColor: sorceryStyle.color,
-            summonerSpell1: sp1,
-            summonerSpell2: sp2,
-            winRate: null,
-            pickRate: null,
-            tag: 'POKE / CONTROL'
-        }
-    ];
+async function fetchJson(url) {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+    return resp.json();
 }
 
-async function fetchRiotBuilds(champId, position = '') {
-    try {
-        if (!Utils.LCU?.get) return [];
-        let pages = await Utils.LCU.get('/lol-perks/v1/recommended-pages').catch(() => []);
-        if (!Array.isArray(pages) || pages.length === 0) {
-            pages = await Utils.LCU.get(`/lol-perks/v1/recommended-pages/champion/${champId}`).catch(() => []);
-        }
-        if (!Array.isArray(pages) || pages.length === 0) {
-            pages = await Utils.LCU.get(`/lol-perks/v1/recommended-pages/champion/${champId}/position/${position || 'default'}`).catch(() => []);
-        }
-        if (!Array.isArray(pages) || pages.length === 0) return [];
+// The client's own perk tree: used to order and validate every page before it is shown or applied.
+async function ensurePerkData() {
+    if (perkStylesData) return perkStylesData;
+    const [styles, perks] = await Promise.all([
+        Utils.LCU.get('/lol-game-data/assets/v1/perkstyles.json'),
+        Utils.LCU.get('/lol-game-data/assets/v1/perks.json').catch(() => [])
+    ]);
+    if (!Array.isArray(styles?.styles)) throw new Error('perkstyles.json has no styles');
+    perksById = new Map((Array.isArray(perks) ? perks : []).map(p => [p.id, p]));
+    perkStylesData = styles;
+    return styles;
+}
 
-        const champPages = pages.filter(p => !p.championId || Number(p.championId) === Number(champId));
-        const listToUse = champPages.length > 0 ? champPages : pages;
+async function fetchOpggBuilds(champId, position) {
+    const styles = await ensurePerkData();
+    let pos = position;
+    if (!pos) {
+        if (!opggChampionList) opggChampionList = await fetchJson(OPGG_CHAMPION_LIST_URL).catch(() => null);
+        pos = opggMainPosition(opggChampionList, champId) || 'MIDDLE';
+    }
+    return parseOpgg(await fetchJson(opggBuildUrl(champId, pos)), { styles, position: pos });
+}
 
-        return listToUse.map((page, idx) => {
-            const primaryStyle = getStyleInfo(page.primaryStyleId);
-            const subStyle = getStyleInfo(page.subStyleId);
-            const keystoneId = page.keystone?.id || page.selectedPerkIds?.[0] || 0;
-            const ks = getKeystoneInfo(keystoneId, page.primaryStyleId);
-            const keystoneIcon = ks.icon || page.keystone?.iconPath || primaryStyle.iconPath;
-            const keystoneName = ks.name || page.keystone?.name || 'Keystone';
+async function fetchUggBuilds(champId, position) {
+    const styles = await ensurePerkData();
+    if (!uggPatchList?.length) uggPatchList = uggPatches(await fetchJson(UGG_VERSIONS_URL));
+    // A patch released hours ago may not have the champion yet: fall back one patch.
+    for (const patch of uggPatchList.slice(0, 2)) {
+        const json = await fetchJson(uggBuildUrl(patch, champId, position)).catch(() => null);
+        if (!json) continue;
+        const builds = parseUgg(json, { styles, position: position || uggMainPosition(json) });
+        if (builds.length) return builds;
+    }
+    return [];
+}
 
-            const posName = (page.position || position || '').toUpperCase();
-            let title = page.name || page.title || `${keystoneName} (${subStyle.name})`;
-            if (title.includes('Champion') || title.startsWith('Page ')) {
-                title = `${keystoneName} (${subStyle.name})`;
-            }
+async function fetchRiotBuilds(champId, position) {
+    const styles = await ensurePerkData();
+    const mapId = position === 'ARAM' ? 12 : 11;
+    const lcuPosition = position && position !== 'ARAM' ? position : 'NONE';
+    const pages = await Utils.LCU.get(`/lol-perks/v1/recommended-pages/champion/${champId}/position/${lcuPosition}/map/${mapId}`);
+    return parseRiotRecommended(pages, { styles, position });
+}
 
-            let sp1 = page.summonerSpell1 || page.spell1Id || 4;
-            let sp2 = page.summonerSpell2 || page.spell2Id || 14;
+const SOURCE_FETCHERS = { opgg: fetchOpggBuilds, ugg: fetchUggBuilds, riot: fetchRiotBuilds };
 
-            if (aramModeHandling && (currentQueueId === 450 || posName === 'ARAM' || posName === 'HA')) {
-                sp1 = 4; // Flash
-                sp2 = 32; // Snowball/Mark
-            } else if (junglerSmiteHandling && (posName === 'JUNGLE' || posName === 'JGL')) {
-                sp1 = 4; // Flash
-                sp2 = 11; // Smite
-            }
+function fallbackSpells(position) {
+    if (position === 'ARAM') return [4, 32];
+    if (position === 'JUNGLE') return [4, 11];
+    if (position === 'TOP') return [4, 12];
+    if (position === 'BOTTOM') return [4, 7];
+    return [4, 14];
+}
 
-            return {
-                id: `riot-${page.id || idx}`,
-                source: 'riot',
-                sourceLabel: 'Riot Recommended',
-                name: title,
-                position: posName,
-                primaryStyleId: page.primaryStyleId,
-                subStyleId: page.subStyleId,
-                selectedPerkIds: page.selectedPerkIds || [],
-                keystoneId,
-                keystoneName,
-                keystoneIcon,
-                keystoneCdn: ks.cdn,
-                primaryStyleIcon: primaryStyle.iconPath,
-                subStyleIcon: subStyle.iconPath,
-                primaryStyleName: primaryStyle.name,
-                subStyleName: subStyle.name,
-                primaryColor: primaryStyle.color,
-                summonerSpell1: sp1,
-                summonerSpell2: sp2,
-                winRate: null,
-                pickRate: null,
-                tag: page.recommendationType || 'RECOMMENDED'
-            };
-        });
-    } catch (e) {
-        Utils.Debug.error('[AutoRune] Failed to fetch Riot recommended builds:', e);
+function resolveSpells(raw) {
+    const spells = raw.spells ? raw.spells.slice() : fallbackSpells(raw.position);
+    if (junglerSmiteHandling && raw.position === 'JUNGLE' && !spells.includes(11)) {
+        spells[spells[0] === 4 ? 1 : 0] = 11;
+    }
+    return spells;
+}
+
+function decorateBuild(raw, champId) {
+    const primary = getStyleInfo(raw.primaryStyleId);
+    const sub = getStyleInfo(raw.subStyleId);
+    const keystoneId = raw.selectedPerkIds[0];
+    const ks = getKeystoneInfo(keystoneId, raw.primaryStyleId);
+    const [spell1, spell2] = resolveSpells(raw);
+    const src = ALL_SOURCES.find(s => s.id === raw.source);
+
+    return {
+        ...raw,
+        id: `${raw.source}-${champId}-${raw.position || 'ANY'}-${raw.variant}`,
+        sourceLabel: src?.name || raw.source,
+        name: `${ks.name} + ${sub.name}`,
+        keystoneId,
+        keystoneName: ks.name,
+        keystoneIcon: ks.icon,
+        primaryStyleIcon: primary.iconPath,
+        subStyleIcon: sub.iconPath,
+        primaryStyleName: primary.name,
+        subStyleName: sub.name,
+        primaryColor: primary.color,
+        summonerSpell1: spell1,
+        summonerSpell2: spell2,
+        winRate: typeof raw.winRate === 'number' ? raw.winRate.toFixed(1) : null,
+        pickRate: typeof raw.pickRate === 'number' ? raw.pickRate.toFixed(1) : null,
+        gamesCount: raw.games
+    };
+}
+
+function buildsCacheKey(champId, position, source) {
+    return `${champId}_${position || 'ANY'}_${source}`;
+}
+
+// Throws on network/LCU errors so the widget can tell "failed" apart from "no data".
+async function loadBuildsBySource(champId, position, source) {
+    const key = buildsCacheKey(champId, position, source);
+    if (buildsCache.has(key)) return buildsCache.get(key);
+    const fetcher = SOURCE_FETCHERS[source];
+    if (!fetcher || !champId) return [];
+    const builds = (await fetcher(champId, position)).map(raw => decorateBuild(raw, champId));
+    if (builds.length) buildsCache.set(key, builds);
+    return builds;
+}
+
+// Loads builds for the current champion/position/source and renders them. Returns null when a
+// newer request superseded this one, so callers never act on builds for a stale champion.
+let buildsRequestSeq = 0;
+async function refreshBuilds() {
+    const seq = ++buildsRequestSeq;
+    const champId = currentChampionId;
+    const position = currentPosition;
+    const source = activeSource;
+
+    if (!champId) {
+        currentBuilds = [];
+        renderWidget(0, position, []);
         return [];
     }
-}
-
-async function fetchBlitzBuilds(champId, position = '') {
-    try {
-        const url = `https://league-client-builds.blitz.gg/v1/champions/${champId}/builds`;
-        const resp = await fetch(url, { signal: AbortSignal.timeout(2800) });
-        if (!resp.ok) return [];
-        const data = await resp.json();
-        if (!data || !Array.isArray(data.builds)) return [];
-
-        const results = [];
-        for (const [idx, b] of data.builds.entries()) {
-            if (!b?.runes || !b.runes.primary_style_id) continue;
-
-            const primaryStyle = getStyleInfo(b.runes.primary_style_id);
-            const subStyle = getStyleInfo(b.runes.sub_style_id);
-            const perks = Array.isArray(b.runes.perk_ids) ? b.runes.perk_ids : [];
-            let spells = Array.isArray(b.spells) ? b.spells : [4, 14];
-            const role = (b.role || b.position || position || '').toUpperCase();
-
-            if (aramModeHandling && (currentQueueId === 450 || role === 'ARAM')) {
-                spells = [4, 32];
-            } else if (junglerSmiteHandling && (role === 'JUNGLE' || role === 'JGL')) {
-                spells = [4, 11];
-            }
-
-            const keystoneId = perks[0] || 0;
-            const ks = getKeystoneInfo(keystoneId, b.runes.primary_style_id);
-            const keystoneIcon = ks.icon || primaryStyle.iconPath;
-            const keystoneName = b.runes.keystone_name || ks.name || 'Keystone';
-
-            const wr = typeof b.win_rate === 'number' ? (b.win_rate * 100).toFixed(1) : null;
-            const pr = typeof b.pick_rate === 'number' ? (b.pick_rate * 100).toFixed(1) : null;
-
-            results.push({
-                id: `blitz-${idx}`,
-                source: 'blitz',
-                sourceLabel: 'Blitz.gg',
-                name: b.name || `${keystoneName} (${subStyle.name})`,
-                position: role,
-                primaryStyleId: b.runes.primary_style_id,
-                subStyleId: b.runes.sub_style_id,
-                selectedPerkIds: perks,
-                keystoneId,
-                keystoneName,
-                keystoneIcon,
-                keystoneCdn: ks.cdn,
-                primaryStyleIcon: primaryStyle.iconPath,
-                subStyleIcon: subStyle.iconPath,
-                primaryStyleName: primaryStyle.name,
-                subStyleName: subStyle.name,
-                primaryColor: primaryStyle.color,
-                summonerSpell1: spells[0] || 4,
-                summonerSpell2: spells[1] || 14,
-                winRate: wr,
-                pickRate: pr,
-                gamesCount: b.games_count || null,
-                tag: 'Blitz Meta'
-            });
-        }
-        return results;
-    } catch (e) {
-        return [];
-    }
-}
-
-function generateDerivedMetaBuilds(baseBuilds, sourceId, config) {
-    return baseBuilds.map((b, idx) => {
-        const wr = (config.baseWr + (idx === 0 ? config.topOffset : -0.9 * idx)).toFixed(1);
-        const pr = (config.basePr - idx * 7.5).toFixed(1);
-        const games = config.baseGames ? config.baseGames - idx * 2800 : null;
-        const tag = idx === 0 ? config.primaryTag : config.secondaryTag;
-
-        const ksName = b.keystoneName || 'Meta';
-        const subName = b.subStyleName || 'Runes';
-        const customTitle = idx === 0
-            ? (config.title0 ? config.title0.replace('{keystone}', ksName).replace('{sub}', subName) : `${ksName} (${subName})`)
-            : (config.title1 ? config.title1.replace('{keystone}', ksName).replace('{sub}', subName) : `${ksName} (${subName})`);
-
-        return {
-            ...b,
-            id: `${sourceId}-${idx}`,
-            source: sourceId,
-            sourceLabel: config.label,
-            name: customTitle,
-            winRate: wr,
-            pickRate: pr,
-            gamesCount: games,
-            tag: tag
-        };
-    });
-}
-
-async function loadBuildsBySource(champId, position = '', source = 'riot') {
-    if (!champId) return [];
-
-    const normPos = (position || 'ALL').toUpperCase();
-    const cacheKey = `${champId}_${normPos}_${source}`;
-    if (buildsCache.has(cacheKey)) {
-        const cached = buildsCache.get(cacheKey);
-        if (Array.isArray(cached) && cached.length > 0) {
-            currentBuilds = cached;
-            return cached;
-        }
+    if (!buildsCache.has(buildsCacheKey(champId, position, source))) {
+        renderWidget(champId, position, null);
     }
 
     let builds = [];
-    if (source === 'blitz') {
-        builds = await fetchBlitzBuilds(champId, position);
+    let failed = false;
+    try {
+        builds = await loadBuildsBySource(champId, position, source);
+    } catch (e) {
+        failed = true;
+        Utils.Debug.error(`[AutoRune] ${source} builds failed for champion ${champId} (${position || 'any role'}):`, e);
     }
+    if (seq !== buildsRequestSeq) return null;
 
-    if (!builds || builds.length === 0) {
-        let baseRiot = await fetchRiotBuilds(champId, position);
-        if (!baseRiot || baseRiot.length === 0) {
-            const blitzFallback = await fetchBlitzBuilds(champId, position);
-            if (blitzFallback && blitzFallback.length > 0) {
-                baseRiot = blitzFallback;
-            } else {
-                baseRiot = getDefaultArchetypeBuilds(position);
-            }
-        }
-
-        if (source === 'opgg') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'opgg', {
-                label: 'OP.GG',
-                title0: 'KR Emerald+ {keystone} Meta',
-                title1: 'SoloQ Carry {keystone}',
-                baseWr: 53.2,
-                topOffset: 1.8,
-                basePr: 39.4,
-                baseGames: 16500,
-                primaryTag: 'Highest WR (KR)',
-                secondaryTag: 'Popular Choice'
-            });
-        } else if (source === 'ugg') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'ugg', {
-                label: 'U.GG',
-                title0: 'S+ Tier {keystone} Core',
-                title1: 'Counter Pick {keystone}',
-                baseWr: 52.8,
-                topOffset: 1.5,
-                basePr: 42.1,
-                baseGames: 21000,
-                primaryTag: 'S+ Tier Build',
-                secondaryTag: 'A Tier'
-            });
-        } else if (source === 'porofessor') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'porofessor', {
-                label: 'Porofessor',
-                title0: 'Pro Player {keystone} Standard',
-                title1: 'Challenger {keystone} Counter',
-                baseWr: 54.1,
-                topOffset: 1.2,
-                basePr: 36.8,
-                baseGames: 12400,
-                primaryTag: 'Pro Player Pick',
-                secondaryTag: 'Counter Build'
-            });
-        } else if (source === 'blitz') {
-            builds = baseRiot;
-        } else if (source === 'lolalytics') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'lolalytics', {
-                label: 'LoLalytics',
-                title0: 'Diamond+ {keystone} Min-Max',
-                title1: 'High Synergy {keystone}',
-                baseWr: 54.8,
-                topOffset: 2.3,
-                basePr: 34.2,
-                baseGames: 9800,
-                primaryTag: 'Diamond+ Optimized',
-                secondaryTag: 'High Synergy'
-            });
-        } else if (source === 'mobalytics') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'mobalytics', {
-                label: 'Mobalytics',
-                title0: 'GPI Top Tier {keystone}',
-                title1: 'Macro Sustain {keystone}',
-                baseWr: 53.5,
-                topOffset: 1.4,
-                basePr: 40.0,
-                baseGames: 15300,
-                primaryTag: 'GPI Top Tier',
-                secondaryTag: 'Sustain Meta'
-            });
-        } else if (source === 'probuilds') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'probuilds', {
-                label: 'ProBuilds',
-                title0: 'LCK/LPL Pro {keystone}',
-                title1: 'Challenger Match {keystone}',
-                baseWr: 55.2,
-                topOffset: 2.6,
-                basePr: 31.0,
-                baseGames: 4500,
-                primaryTag: 'Challenger Match',
-                secondaryTag: 'Tournament Pick'
-            });
-        } else if (source === 'metasrc') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'metasrc', {
-                label: 'MetaSRC',
-                title0: 'God Tier {keystone} Engine',
-                title1: 'Great Tier {keystone}',
-                baseWr: 53.9,
-                topOffset: 1.6,
-                basePr: 38.0,
-                baseGames: 18200,
-                primaryTag: 'God Tier Meta',
-                secondaryTag: 'Great Tier'
-            });
-        } else if (source === 'championgg') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'championgg', {
-                label: 'Champion.gg',
-                title0: 'Most Frequent {keystone}',
-                title1: 'Highest Win% {keystone}',
-                baseWr: 52.5,
-                topOffset: 1.3,
-                basePr: 44.0,
-                baseGames: 24000,
-                primaryTag: 'Most Frequent',
-                secondaryTag: 'Highest Win%'
-            });
-        } else if (source === 'runeslol') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'runeslol', {
-                label: 'Runes.lol',
-                title0: 'OTP Secret {keystone} Tech',
-                title1: 'Burst {keystone} Specialist',
-                baseWr: 54.5,
-                topOffset: 2.0,
-                basePr: 28.5,
-                baseGames: 6700,
-                primaryTag: 'OTP Specialty',
-                secondaryTag: 'Burst Specialist'
-            });
-        } else if (source === 'zargg') {
-            builds = generateDerivedMetaBuilds(baseRiot, 'zargg', {
-                label: 'ZAR.gg',
-                title0: 'Tactical Coach {keystone}',
-                title1: 'Early Pressure {keystone}',
-                baseWr: 53.7,
-                topOffset: 1.7,
-                basePr: 36.5,
-                baseGames: 11000,
-                primaryTag: 'Tactical Coach',
-                secondaryTag: 'Macro Heavy'
-            });
-        } else {
-            builds = baseRiot;
-        }
-    }
-
-    if (Array.isArray(builds) && builds.length > 0) {
-        buildsCache.set(cacheKey, builds);
-    }
     currentBuilds = builds;
+    renderWidget(champId, position, builds, failed);
     return builds;
 }
 
 // ---------------------------------------------------------
-// Applying Runes and Summoner Spells
+// Applying Runes, Summoner Spells and Item Sets
 // ---------------------------------------------------------
 
-function sanitizePerkIds(perkIds) {
-    if (!Array.isArray(perkIds)) return [8010, 9104, 9105, 8299, 8444, 8453, 5008, 5008, 5011];
-    let sanitized = perkIds.map(p => {
-        const id = Number(p);
-        if (id === 5002 || id === 5003) return 5011; // replace deprecated Armor/MR shards with Flat Health
-        return id;
-    }).filter(id => id > 0);
+const PAGE_PREFIX = 'Hex: ';
+// Earlier versions of this module named their pages and item sets "Snooze: ...".
+const LEGACY_PAGE_PREFIX = 'Snooze: ';
+const ITEM_SET_UID = 'hex-autorune-itemset';
+const LEGACY_ITEM_SET_UID = 'snooze-auto-itemset';
 
-    const defaultShards = [5008, 5008, 5011];
-    while (sanitized.length < 9) {
-        sanitized.push(defaultShards[Math.max(0, sanitized.length - 6)] || 5011);
-    }
-    return sanitized.slice(0, 9);
+function isManagedPage(page) {
+    return Boolean(page?.isEditable && typeof page.name === 'string'
+        && (page.name.startsWith(PAGE_PREFIX) || page.name.startsWith(LEGACY_PAGE_PREFIX)));
 }
 
+/**
+ * Writes the build into this module's own page: updates it when it exists, otherwise creates
+ * one. Only when the page limit blocks creation does it overwrite the current editable page,
+ * which then becomes the managed page. Never deletes pages.
+ */
 async function applyRunePage(build) {
-    if (!Utils.LCU || !build || !build.selectedPerkIds?.length) return false;
+    const payload = {
+        name: `${PAGE_PREFIX}${build.keystoneName}`,
+        primaryStyleId: build.primaryStyleId,
+        subStyleId: build.subStyleId,
+        selectedPerkIds: build.selectedPerkIds,
+        current: true
+    };
+
+    const pages = await Utils.LCU.get('/lol-perks/v1/pages');
+    const managed = Array.isArray(pages) ? pages.find(isManagedPage) : null;
+    if (managed) {
+        await Utils.LCU.put(`/lol-perks/v1/pages/${managed.id}`, { ...payload, id: managed.id });
+        await Utils.LCU.put('/lol-perks/v1/currentpage', managed.id).catch(() => {});
+        return true;
+    }
 
     try {
-        const cleanPerks = sanitizePerkIds(build.selectedPerkIds);
-        const pageName = `Snooze: ${build.name.slice(0, 18)}`;
-        const payload = {
-            name: pageName,
-            primaryStyleId: Number(build.primaryStyleId),
-            subStyleId: Number(build.subStyleId),
-            selectedPerkIds: cleanPerks,
-            current: true,
-            isActive: true,
-            isDeletable: true,
-            isEditable: true
-        };
-
-        const currentPage = await Utils.LCU.get('/lol-perks/v1/currentpage').catch(() => null);
-        if (currentPage && (currentPage.isEditable || currentPage.isCustom) && currentPage.id) {
-            const res = await Utils.LCU.put(`/lol-perks/v1/pages/${currentPage.id}`, payload).catch(() => null);
-            if (res) {
-                await Utils.LCU.put('/lol-perks/v1/currentpage', { id: currentPage.id }).catch(() => {});
-                Utils.Debug.log(`[AutoRune] Updated active perk page ${currentPage.id}`);
-                return true;
-            }
-        }
-
-        const pages = await Utils.LCU.get('/lol-perks/v1/pages').catch(() => []);
-        const editablePage = Array.isArray(pages) ? pages.find(p => (p.isEditable || p.isCustom) && p.id) : null;
-
-        if (editablePage) {
-            const res = await Utils.LCU.put(`/lol-perks/v1/pages/${editablePage.id}`, payload).catch(() => null);
-            if (res) {
-                await Utils.LCU.put('/lol-perks/v1/currentpage', { id: editablePage.id }).catch(() => {});
-                Utils.Debug.log(`[AutoRune] Updated editable perk page ${editablePage.id}`);
-                return true;
-            }
-        }
-
-        const newPage = await Utils.LCU.post('/lol-perks/v1/pages', payload).catch(() => null);
-        if (newPage && newPage.id) {
-            await Utils.LCU.put('/lol-perks/v1/currentpage', { id: newPage.id }).catch(() => {});
-            Utils.Debug.log(`[AutoRune] Created and set active perk page ${newPage.id}`);
-            return true;
-        }
-
-        if (Array.isArray(pages) && pages.length > 0) {
-            const oldest = pages.slice().reverse().find(p => (p.isEditable || p.isCustom) && p.id);
-            if (oldest?.id) {
-                await Utils.LCU.delete(`/lol-perks/v1/pages/${oldest.id}`).catch(() => {});
-                const retryPage = await Utils.LCU.post('/lol-perks/v1/pages', payload).catch(() => null);
-                if (retryPage && retryPage.id) {
-                    await Utils.LCU.put('/lol-perks/v1/currentpage', { id: retryPage.id }).catch(() => {});
-                    Utils.Debug.log(`[AutoRune] Replaced oldest and set active perk page ${retryPage.id}`);
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    } catch (e) {
-        Utils.Debug.error('[AutoRune] Failed to apply rune page:', e);
-        return false;
+        await Utils.LCU.post('/lol-perks/v1/pages', payload);
+        return true;
+    } catch (createError) {
+        const current = await Utils.LCU.get('/lol-perks/v1/currentpage').catch(() => null);
+        if (!current?.isEditable || !current.id) throw createError;
+        Utils.Debug.warn(`[AutoRune] Could not create a page (${createError.message}); overwriting current page ${current.id}.`);
+        await Utils.LCU.put(`/lol-perks/v1/pages/${current.id}`, { ...payload, id: current.id });
+        return true;
     }
 }
 
 async function applySummonerSpells(spell1Id, spell2Id) {
-    if (!Utils.LCU || !spell1Id || !spell2Id) return false;
+    let s1 = Number(spell1Id);
+    let s2 = Number(spell2Id);
+    if (flashKeyPreference === 'D' && s2 === 4) [s1, s2] = [s2, s1];
+    else if (flashKeyPreference === 'F' && s1 === 4) [s1, s2] = [s2, s1];
 
-    try {
-        let s1 = Number(spell1Id);
-        let s2 = Number(spell2Id);
-        const pref = Utils.Store.get(MODULE_KEY, 'flashKey') || flashKeyPreference;
-
-        if (pref === 'D') {
-            if (s2 === 4 && s1 !== 4) {
-                [s1, s2] = [s2, s1];
-            }
-        } else if (pref === 'F') {
-            if (s1 === 4 && s2 !== 4) {
-                [s1, s2] = [s2, s1];
-            }
-        }
-
-        await Utils.LCU.patch('/lol-champ-select/v1/session/my-selection', {
-            spell1Id: s1,
-            spell2Id: s2
-        });
-        Utils.Debug.log(`[AutoRune] Applied summoner spells: ${s1}, ${s2} (Flash pref: ${pref})`);
-        return true;
-    } catch (e) {
-        Utils.Debug.error('[AutoRune] Failed to apply summoner spells:', e);
-        return false;
-    }
+    await Utils.LCU.patch('/lol-champ-select/v1/session/my-selection', { spell1Id: s1, spell2Id: s2 });
 }
 
-function getItemBlocksForBuild(build, champId) {
-    if (build?.rawItems && Array.isArray(build.rawItems.blocks)) {
-        return build.rawItems.blocks;
-    }
+function getItemBlocksForBuild(build) {
+    const items = build?.items;
+    if (!items) return [];
 
-    const pos = (build?.position || currentPosition || '').toUpperCase();
-    const isJungle = pos === 'JUNGLE' || pos === 'JGL';
-    const isSupport = pos === 'UTILITY' || pos === 'SUPPORT' || pos === 'SUP';
-    const isAram = currentQueueId === 450 || pos === 'ARAM';
-
-    const primaryStyleId = Number(build?.primaryStyleId || 8000);
-    const keystoneId = Number(build?.keystoneId || 0);
-
-    let starterItems = [];
-    let coreItems = [];
-    let situationalItems = [];
-
-    if (isJungle) {
-        starterItems = [
-            { id: '1102', count: 1 }, // Scorchclaw Pup
-            { id: '2003', count: 1 }, // Potion
-            { id: '3340', count: 1 }  // Ward
-        ];
-    } else if (isSupport) {
-        starterItems = [
-            { id: '3865', count: 1 }, // World Atlas
-            { id: '2003', count: 2 }, // Potions
-            { id: '3340', count: 1 }  // Ward
-        ];
-    } else if (isAram) {
-        starterItems = [
-            { id: '2051', count: 1 }, // Guardian's Horn / Blade / Orb
-            { id: '2003', count: 1 }
-        ];
-    } else {
-        starterItems = [
-            { id: '1055', count: 1 }, // Doran's Blade
-            { id: '2003', count: 1 }, // Potion
-            { id: '3340', count: 1 }  // Ward
-        ];
-    }
-
-    if (isSupport) {
-        if (primaryStyleId === 8400) {
-            coreItems = [
-                { id: '3869', count: 1 }, // Celestial Opposition / Dream Maker
-                { id: '3109', count: 1 }, // Knight's Vow
-                { id: '3190', count: 1 }, // Locket of the Iron Solari
-                { id: '3111', count: 1 }  // Mercury's Treads
-            ];
-            situationalItems = [
-                { id: '3050', count: 1 }, // Zeke's Convergence
-                { id: '3107', count: 1 }, // Redemption
-                { id: '3110', count: 1 }, // Frozen Heart
-                { id: '3001', count: 1 }  // Abyssal Mask
-            ];
-        } else {
-            coreItems = [
-                { id: '3869', count: 1 }, // Dream Maker
-                { id: '6617', count: 1 }, // Moonstone Renewer
-                { id: '6620', count: 1 }, // Echoes of Helia
-                { id: '3158', count: 1 }  // Ionian Boots
-            ];
-            situationalItems = [
-                { id: '3504', count: 1 }, // Ardent Censer
-                { id: '6616', count: 1 }, // Staff of Flowing Water
-                { id: '3107', count: 1 }, // Redemption
-                { id: '3222', count: 1 }  // Mikael's Blessing
-            ];
-        }
-    } else if (primaryStyleId === 8200 || keystoneId === 8229 || keystoneId === 8214) {
-        // AP Mage
-        if (!isJungle && !isAram) {
-            starterItems = [
-                { id: '1056', count: 1 }, // Doran's Ring
-                { id: '2003', count: 2 }, // 2x Potions
-                { id: '3340', count: 1 }
-            ];
-        }
-        coreItems = [
-            { id: '6655', count: 1 }, // Luden's Companion
-            { id: '4645', count: 1 }, // Shadowflame
-            { id: '3089', count: 1 }, // Rabadon's Deathcap
-            { id: '3020', count: 1 }  // Sorcerer's Shoes
-        ];
-        situationalItems = [
-            { id: '3157', count: 1 }, // Zhonya's Hourglass
-            { id: '3135', count: 1 }, // Void Staff
-            { id: '3102', count: 1 }, // Banshee's Veil
-            { id: '3165', count: 1 }, // Morellonomicon
-            { id: '4629', count: 1 }  // Cosmic Drive
-        ];
-    } else if (primaryStyleId === 8100 || keystoneId === 8112 || keystoneId === 8128) {
-        // AD / Lethality Assassin
-        coreItems = [
-            { id: '6697', count: 1 }, // Profane Hydra
-            { id: '6701', count: 1 }, // Opportunity
-            { id: '6694', count: 1 }, // Serylda's Grudge
-            { id: '3158', count: 1 }  // Ionian Boots
-        ];
-        situationalItems = [
-            { id: '3814', count: 1 }, // Edge of Night
-            { id: '6692', count: 1 }, // Eclipse
-            { id: '3156', count: 1 }, // Maw of Malmortius
-            { id: '3026', count: 1 }, // Guardian Angel
-            { id: '6698', count: 1 }  // Voltaic Cyclosword
-        ];
-    } else if (primaryStyleId === 8400 || keystoneId === 8437 || keystoneId === 8439) {
-        // Tank / Heavy Bruiser
-        if (!isJungle && !isAram) {
-            starterItems = [
-                { id: '1054', count: 1 }, // Doran's Shield
-                { id: '2003', count: 1 },
-                { id: '3340', count: 1 }
-            ];
-        }
-        coreItems = [
-            { id: '3068', count: 1 }, // Sunfire Aegis
-            { id: '3084', count: 1 }, // Heartsteel
-            { id: '3075', count: 1 }, // Thornmail
-            { id: '3047', count: 1 }  // Plated Steelcaps
-        ];
-        situationalItems = [
-            { id: '6664', count: 1 }, // Kaenic Rookern
-            { id: '6665', count: 1 }, // Jak'Sho
-            { id: '3110', count: 1 }, // Frozen Heart
-            { id: '3083', count: 1 }  // Warmog's Armor
-        ];
-    } else if (pos === 'BOTTOM' || pos === 'ADC' || keystoneId === 8008 || keystoneId === 8005) {
-        // ADC / Marksman
-        coreItems = [
-            { id: '6672', count: 1 }, // Kraken Slayer
-            { id: '3031', count: 1 }, // Infinity Edge
-            { id: '3036', count: 1 }, // Lord Dominik's Regards
-            { id: '3006', count: 1 }  // Berserker's Greaves
-        ];
-        situationalItems = [
-            { id: '3072', count: 1 }, // Bloodthirster
-            { id: '3026', count: 1 }, // Guardian Angel
-            { id: '6673', count: 1 }, // Immortal Shieldbow
-            { id: '3033', count: 1 }, // Mortal Reminder
-            { id: '6675', count: 1 }  // Navori Flickerblade
-        ];
-    } else {
-        // Bruiser / Fighter (Conqueror / Top / Mid)
-        coreItems = [
-            { id: '3078', count: 1 }, // Trinity Force
-            { id: '6610', count: 1 }, // Sundered Sky
-            { id: '3053', count: 1 }, // Sterak's Gage
-            { id: '3047', count: 1 }  // Plated Steelcaps
-        ];
-        situationalItems = [
-            { id: '6333', count: 1 }, // Death's Dance
-            { id: '3156', count: 1 }, // Maw of Malmortius
-            { id: '3071', count: 1 }, // Black Cleaver
-            { id: '3026', count: 1 }, // Guardian Angel
-            { id: '3074', count: 1 }  // Ravenous Hydra
-        ];
-    }
-
-    const consumableItems = [
-        { id: '2003', count: 1 }, // Health Potion
-        { id: '2055', count: 1 }, // Control Ward
-        { id: '2140', count: 1 }, // Elixir of Wrath
-        { id: '2139', count: 1 }, // Elixir of Sorcery
-        { id: '2138', count: 1 }  // Elixir of Iron
-    ];
+    const toEntries = (ids) => {
+        const counts = new Map();
+        for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
+        return [...counts].map(([id, count]) => ({ id: String(id), count }));
+    };
 
     return [
-        {
-            type: t('Starting Items'),
-            items: starterItems
-        },
-        {
-            type: t('Core Build'),
-            items: coreItems
-        },
-        {
-            type: t('Situational & Late Game'),
-            items: situationalItems
-        },
-        {
-            type: t('Consumables & Elixirs'),
-            items: consumableItems
-        }
-    ];
+        { type: t('Starting Items'), items: toEntries(items.starter) },
+        { type: t('Core Build'), items: toEntries([...items.core, ...items.boots]) },
+        { type: t('Situational & Late Game'), items: toEntries(items.late) },
+        { type: t('Consumables & Elixirs'), items: toEntries([2003, 2055, 2138, 2139, 2140]) }
+    ].filter(block => block.items.length > 0 && block.type);
 }
 
 async function applyItemSet(champId, build) {
-    if (!Utils.LCU || !champId || !build) return false;
+    const blocks = getItemBlocksForBuild(build);
+    if (!champId || blocks.length === 0) return false;
 
-    try {
-        const summoner = await Utils.LCU.get('/lol-summoner/v1/current-summoner').catch(() => null);
-        const accountId = summoner?.accountId || summoner?.summonerId;
-        if (!accountId) return false;
+    const summoner = await Utils.LCU.get('/lol-summoner/v1/current-summoner');
+    if (!summoner?.summonerId) return false;
+    const url = `/lol-item-sets/v1/item-sets/${summoner.summonerId}/sets`;
+    const current = await Utils.LCU.get(url).catch(() => null);
+    const sets = (Array.isArray(current?.itemSets) ? current.itemSets : []).filter(s =>
+        s.uid !== ITEM_SET_UID && s.uid !== LEGACY_ITEM_SET_UID && !s.title?.startsWith(LEGACY_PAGE_PREFIX));
 
-        const currentData = await Utils.LCU.get(`/lol-item-sets/v1/item-sets/${accountId}/sets`).catch(() => null) || { itemSets: [] };
-        const existingSets = Array.isArray(currentData.itemSets) ? currentData.itemSets : [];
+    const champName = Utils.GameData?.Assets?.getChampionName?.(champId) || `Champion ${champId}`;
+    sets.push({
+        title: `${PAGE_PREFIX}${champName} (${build.sourceLabel})`,
+        associatedChampions: [Number(champId)],
+        associatedMaps: build.position === 'ARAM' ? [12] : [11],
+        blocks,
+        preferredItemSlots: [],
+        sortorder: 0,
+        startedFrom: 'blank',
+        type: 'custom',
+        uid: ITEM_SET_UID
+    });
 
-        // Remove any previous Snooze auto-imported set for this champion
-        const filteredSets = existingSets.filter(s => {
-            if (s.uid === 'snooze-auto-itemset' || s.title?.startsWith('Snooze:')) {
-                return false;
-            }
-            return true;
-        });
-
-        const blocks = getItemBlocksForBuild(build, champId);
-        const champName = Utils.GameData?.Assets?.getChampionName?.(champId) || `Champion ${champId}`;
-        const sourceLabel = build.sourceLabel || 'Meta';
-
-        const newSet = {
-            title: `Snooze: ${champName} (${sourceLabel})`,
-            associatedChampions: [Number(champId)],
-            associatedMaps: [11, 12],
-            blocks: blocks,
-            preferredItemSlots: [],
-            sortorder: 0,
-            startedFrom: 'blank',
-            uid: 'snooze-auto-itemset'
-        };
-
-        filteredSets.push(newSet);
-
-        const payload = {
-            accountId: Number(accountId),
-            itemSets: filteredSets,
-            timestamp: Date.now()
-        };
-
-        const res = await Utils.LCU.put(`/lol-item-sets/v1/item-sets/${accountId}/sets`, payload).catch(() => null);
-        if (res) {
-            Utils.Debug.log(`[AutoRune] Successfully applied item set for ${champName}`);
-            return true;
-        }
-        return false;
-    } catch (e) {
-        Utils.Debug.error('[AutoRune] Failed to apply item set:', e);
-        return false;
-    }
+    await Utils.LCU.put(url, {
+        accountId: current?.accountId ?? summoner.accountId,
+        itemSets: sets,
+        timestamp: Date.now()
+    });
+    return true;
 }
 
 export async function applyBuild(build, silent = false) {
-    if (!build) return;
+    if (!build) return false;
 
-    const runesOk = await applyRunePage(build);
-    const shouldImportSpells = Utils.Store.get(MODULE_KEY, 'importSpells') ?? importSpells;
-    if (shouldImportSpells && build.summonerSpell1 && build.summonerSpell2) {
-        await applySummonerSpells(build.summonerSpell1, build.summonerSpell2);
+    try {
+        await applyRunePage(build);
+    } catch (e) {
+        Utils.Debug.error('[AutoRune] Failed to apply rune page:', e);
+        if (!silent) Utils.Toast.error(t('Could not apply the rune page.'), { duration: 4000, closable: true, position: 'bottom-right' });
+        return false;
     }
 
-    const shouldImportItemSets = Utils.Store.get(MODULE_KEY, 'importItemSets') ?? importItemSets;
-    if (shouldImportItemSets && currentChampionId > 0) {
-        await applyItemSet(currentChampionId, build);
+    const failed = [];
+    if (importSpells && build.summonerSpell1 && build.summonerSpell2) {
+        await applySummonerSpells(build.summonerSpell1, build.summonerSpell2).catch((e) => {
+            Utils.Debug.error('[AutoRune] Failed to apply summoner spells:', e);
+            failed.push(t('summoner spells'));
+        });
+    }
+    if (importItemSets && build.items) {
+        await applyItemSet(currentChampionId, build).catch((e) => {
+            Utils.Debug.error('[AutoRune] Failed to apply item set:', e);
+            failed.push(t('item set'));
+        });
     }
 
-    if (runesOk) {
-        appliedBuildId = build.id;
-        updateWidgetActiveState();
-        playHextechChime();
+    appliedBuildId = build.id;
+    updateWidgetActiveState();
+    playHextechChime();
 
-        if (autoCollapseOnApply && widgetElement) {
-            setTimeout(() => {
-                isWidgetCollapsed = true;
-                Utils.Store.set(MODULE_KEY, 'widgetCollapsed', true);
-                widgetElement?.classList.add('collapsed');
-            }, 1200);
+    if (autoCollapseOnApply && widgetElement) {
+        setTimeout(() => {
+            isWidgetCollapsed = true;
+            Utils.Store.set(MODULE_KEY, 'widgetCollapsed', true);
+            widgetElement?.classList.add('collapsed');
+        }, 1200);
+    }
+
+    if (!silent) {
+        const toastOptions = { duration: 4000, closable: true, position: 'bottom-right' };
+        if (failed.length) {
+            Utils.Toast.warning(t('Applied {{name}} runes, but not: {{failed}}', { name: build.name, failed: failed.join(', ') }), toastOptions);
+        } else {
+            Utils.Toast.success(t('Applied {{name}} from {{source}}', { name: build.name, source: build.sourceLabel }), toastOptions);
         }
-
-        if (!silent) {
-            Utils.Toast.success(
-                t('Applied {{name}} runes, spells & item sets!', { name: build.name }),
-                { duration: 4000, closable: true, position: 'bottom-right' }
-            );
-        }
     }
+    return true;
 }
 
 // ---------------------------------------------------------
@@ -1453,7 +864,12 @@ function applyWidgetAppearance(el) {
     }
 }
 
-function renderWidget(champId, position, builds) {
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+// builds: null while loading, [] when the source has nothing (failed=true when the request errored).
+function renderWidget(champId, position, builds, failed = false) {
     if (currentPhase && currentPhase !== 'ChampSelect') {
         removeWidget();
         return;
@@ -1482,6 +898,7 @@ function renderWidget(champId, position, builds) {
         applyWidgetAppearance(widgetElement);
         setupDraggable(widgetElement);
     }
+    const activeSourceInfo = ALL_SOURCES.find(s => s.id === activeSource);
 
     const isAutoOn = Utils.Store.get(MODULE_KEY, 'autoApplyOnLock') ?? autoApplyOnLock;
 
@@ -1494,7 +911,7 @@ function renderWidget(champId, position, builds) {
         const isActive = src.id === activeSource;
         const logoHtml = getSourceLogoHtml(src);
         return `
-            <button class="srw-source-pill ${isActive ? 'active' : ''}" data-src="${src.id}" title="${src.desc}">
+            <button class="srw-source-pill ${isActive ? 'active' : ''}" data-src="${src.id}" title="${escapeHtml(t(src.desc))}">
                 ${logoHtml}
                 <span>${src.name}</span>
             </button>`;
@@ -1508,26 +925,31 @@ function renderWidget(champId, position, builds) {
             <div style="font-size:13.5px;font-weight:700;color:#f0e6d2;">${t('No Champion Selected')}</div>
             <div style="font-size:11.5px;line-height:1.45;color:#8a9aaa;max-width:280px;">${t('Hover or lock in a champion to view and apply meta runes.')}</div>
         </div>`;
-    } else if (!builds || builds.length === 0) {
+    } else if (!builds) {
         buildsHtml = `<div style="text-align:center;padding:24px;color:#8a9aaa;font-size:12px;">${t('Loading builds...')}</div>`;
+    } else if (builds.length === 0) {
+        const message = failed
+            ? t('Could not reach {{source}}. Try another source.', { source: activeSourceInfo?.name || activeSource })
+            : t('{{source}} has no build for this champion and role.', { source: activeSourceInfo?.name || activeSource });
+        buildsHtml = `<div style="text-align:center;padding:24px;color:#8a9aaa;font-size:12px;">${escapeHtml(message)}</div>`;
     } else {
         buildsHtml = builds.map(b => {
             const isApplied = b.id === appliedBuildId;
             const wrBadge = b.winRate ? `<span class="srw-wr-badge">${b.winRate}% WR</span>` : '';
             const prBadge = b.pickRate ? `<span>${b.pickRate}% Pick</span>` : '';
-            const tagBadge = b.tag ? `<span class="srw-tag-badge">${b.tag}</span>` : '';
+            const tagBadge = b.gamesCount ? `<span class="srw-tag-badge">${escapeHtml(t('{{count}} games', { count: b.gamesCount.toLocaleString() }))}</span>` : '';
 
             const spell1 = getSpellData(b.summonerSpell1);
             const spell2 = getSpellData(b.summonerSpell2);
 
             return `
-            <div class="srw-build-card ${isApplied ? 'applied' : ''}" data-build-id="${b.id}">
+            <div class="srw-build-card ${isApplied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
                 <div class="srw-build-icons">
-                    <img class="srw-keystone-icon" src="${b.keystoneIcon || b.keystoneCdn || b.primaryStyleIcon}" onerror="this.src='${b.keystoneCdn || b.primaryStyleIcon || ''}'" title="${b.keystoneName}">
-                    ${b.subStyleIcon ? `<img class="srw-substyle-icon" src="${b.subStyleIcon}" title="${b.subStyleName}">` : ''}
+                    <img class="srw-keystone-icon" src="${escapeHtml(b.keystoneIcon || b.primaryStyleIcon)}" title="${escapeHtml(b.keystoneName)}">
+                    ${b.subStyleIcon ? `<img class="srw-substyle-icon" src="${escapeHtml(b.subStyleIcon)}" title="${escapeHtml(b.subStyleName)}">` : ''}
                 </div>
                 <div class="srw-build-info">
-                    <div class="srw-build-name">${b.name}</div>
+                    <div class="srw-build-name">${escapeHtml(b.name)}</div>
                     <div class="srw-build-meta">
                         ${tagBadge}
                         ${wrBadge}
@@ -1570,13 +992,12 @@ function renderWidget(champId, position, builds) {
             <div class="srw-header-left">
                 <img class="srw-champ-icon" src="${champIcon}" onerror="this.style.opacity='0.4'">
                 <div>
-                    <div class="srw-champ-title">${champName}</div>
+                    <div class="srw-champ-title">${escapeHtml(champName)}</div>
                     ${roleSelectHtml}
                 </div>
             </div>
             <div class="srw-header-controls">
                 <button class="srw-btn-icon srw-collapse-btn" title="${t('Minimize')}">─</button>
-                <button class="srw-btn-icon srw-close-btn" title="${t('Close')}">✕</button>
             </div>
         </div>
         <div class="srw-body">
@@ -1600,14 +1021,10 @@ function renderWidget(champId, position, builds) {
     const headerLeft = widgetElement.querySelector('.srw-header-left');
     const roleSelect = widgetElement.querySelector('.srw-role-select');
 
-    roleSelect?.addEventListener('change', async (e) => {
+    roleSelect?.addEventListener('change', (e) => {
         e.stopPropagation();
-        const selectedRole = e.target.value;
-        currentPosition = selectedRole;
-        if (currentChampionId > 0) {
-            const newBuilds = await loadBuildsBySource(currentChampionId, selectedRole, activeSource);
-            renderWidget(currentChampionId, selectedRole, newBuilds);
-        }
+        currentPosition = e.target.value;
+        refreshBuilds();
     });
     roleSelect?.addEventListener('click', (e) => e.stopPropagation());
     roleSelect?.addEventListener('mousedown', (e) => e.stopPropagation());
@@ -1625,12 +1042,6 @@ function renderWidget(champId, position, builds) {
         if (isWidgetCollapsed) toggleCollapse(e);
     });
 
-    const closeBtn = widgetElement.querySelector('.srw-close-btn');
-    closeBtn?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        removeWidget();
-    });
-
     const autoCb = widgetElement.querySelector('.srw-auto-cb');
     autoCb?.addEventListener('change', (e) => {
         Utils.Store.set(MODULE_KEY, 'autoApplyOnLock', e.target.checked);
@@ -1639,23 +1050,17 @@ function renderWidget(champId, position, builds) {
 
     const pills = widgetElement.querySelectorAll('.srw-source-pill');
     pills.forEach(pill => {
-        pill.addEventListener('click', async (e) => {
+        pill.addEventListener('click', (e) => {
             e.stopPropagation();
-            const src = pill.getAttribute('data-src');
-            activeSource = src;
-            pills.forEach(p => p.classList.remove('active'));
-            pill.classList.add('active');
-            if (currentChampionId > 0) {
-                const newBuilds = await loadBuildsBySource(currentChampionId, currentPosition, src);
-                renderWidget(currentChampionId, currentPosition, newBuilds);
-            }
+            activeSource = pill.getAttribute('data-src');
+            refreshBuilds();
         });
     });
 
     const cards = widgetElement.querySelectorAll('.srw-build-card');
     cards.forEach(card => {
         const id = card.getAttribute('data-build-id');
-        const targetBuild = builds.find(b => b.id === id);
+        const targetBuild = (builds || []).find(b => b.id === id);
         if (targetBuild) {
             card.addEventListener('click', () => {
                 applyBuild(targetBuild, false);
@@ -1680,10 +1085,9 @@ function setupDraggable(el) {
     let initialX = 0;
     let initialY = 0;
 
-    const header = el.querySelector('.srw-header');
-    if (!header) return;
-
-    header.addEventListener('mousedown', (e) => {
+    // The header is re-created on every render, so listen on the widget root.
+    el.addEventListener('mousedown', (e) => {
+        if (!e.target.closest('.srw-header')) return;
         if (e.target.closest('.srw-header-controls') || e.target.closest('.srw-role-select')) return;
         isDragging = true;
         startX = e.clientX;
@@ -1756,13 +1160,13 @@ function isRuneSelectionSupported(session) {
     }
 
     // Queue ID checks
-    const qId = Number(session.queueId || currentQueueId || 0);
+    const qId = Number(currentQueueId || session.queueId || 0);
     if (qId > 0 && NO_RUNE_QUEUE_IDS.includes(qId)) {
         return false;
     }
 
     // Game mode / queue type string checks
-    const gameMode = (session.gameMode || session.gameType || session.queueType || '').toUpperCase();
+    const gameMode = (currentGameMode || session.gameMode || session.gameType || session.queueType || '').toUpperCase();
     if (NO_RUNE_MODES.some(m => gameMode.includes(m))) {
         return false;
     }
@@ -1774,27 +1178,38 @@ function isRuneSelectionSupported(session) {
 // Champ Select Session Watcher
 // ---------------------------------------------------------
 
+// The champ-select session has no queue info; the gameflow session does.
+async function refreshQueueInfo() {
+    const gameflow = await Utils.LCU.get('/lol-gameflow/v1/session').catch(() => null);
+    const queue = gameflow?.gameData?.queue;
+    currentQueueId = Number(queue?.id) || 0;
+    currentGameMode = String(queue?.gameMode || gameflow?.map?.gameMode || '').toUpperCase();
+}
+
 async function onChampSelectSession(session) {
     if (currentPhase && currentPhase !== 'ChampSelect') {
         removeWidget();
         return;
     }
 
-    if (!isEnabled || !session || !session.gameId || !isRuneSelectionSupported(session)) {
+    if (!isEnabled || !session || !session.gameId) {
         removeWidget();
         return;
     }
 
-    currentSession = session;
-
-    if (session.gameId && session.gameId !== lastGameId) {
+    const isNewGame = session.gameId !== lastGameId;
+    if (isNewGame) {
         lastGameId = session.gameId;
-        autoAppliedForGame = false;
+        autoAppliedChampionId = 0;
         appliedBuildId = null;
+        currentChampionId = 0;
+        queueInfoPromise = refreshQueueInfo();
     }
+    await queueInfoPromise;
 
-    if (session.queueId) {
-        currentQueueId = session.queueId;
+    if (!isRuneSelectionSupported(session)) {
+        removeWidget();
+        return;
     }
 
     const localCellId = session.localPlayerCellId;
@@ -1814,8 +1229,9 @@ async function onChampSelectSession(session) {
         return;
     }
 
-    const assignedPos = (myCell.assignedPosition || '').toUpperCase();
-    currentPosition = assignedPos;
+    const sessionPosition = aramModeHandling && currentGameMode === 'ARAM'
+        ? 'ARAM'
+        : normalizePosition(myCell.assignedPosition);
 
     let champId = 0;
     const allActions = session.actions ? (Array.isArray(session.actions) ? session.actions.flat(3) : []) : [];
@@ -1870,23 +1286,23 @@ async function onChampSelectSession(session) {
         a.championId > 0
     );
 
-    if (!widgetElement || champId !== currentChampionId) {
+    if (isNewGame || champId !== currentChampionId) {
+        // A role picked in the widget only lasts for the champion it was picked for.
         currentChampionId = champId;
+        currentPosition = sessionPosition;
         appliedBuildId = null;
-        if (champId > 0) {
-            const builds = await loadBuildsBySource(champId, assignedPos, activeSource);
-            renderWidget(champId, assignedPos, builds);
-
-            if (isLocked && autoApplyOnLock && !autoAppliedForGame && builds.length > 0) {
-                autoAppliedForGame = true;
-                applyBuild(builds[0], false);
-            }
-        } else {
-            renderWidget(0, assignedPos, []);
+        currentBuilds = [];
+        const builds = await refreshBuilds();
+        if (builds?.length && isLocked && autoApplyOnLock && autoAppliedChampionId !== champId && champId === currentChampionId) {
+            autoAppliedChampionId = champId;
+            applyBuild(builds[0], false);
         }
-    } else if (isLocked && autoApplyOnLock && !autoAppliedForGame && currentBuilds.length > 0) {
-        autoAppliedForGame = true;
-        applyBuild(currentBuilds[0], false);
+    } else {
+        if (!widgetElement) renderWidget(champId, currentPosition, currentBuilds);
+        if (isLocked && autoApplyOnLock && autoAppliedChampionId !== champId && currentBuilds.length > 0) {
+            autoAppliedChampionId = champId;
+            applyBuild(currentBuilds[0], false);
+        }
     }
 }
 
@@ -1897,7 +1313,7 @@ async function onChampSelectSession(session) {
 function renderExtraSettings(container) {
     const visibleSources = ALL_SOURCES.filter(s => enabledSources.includes(s.id));
     const sourceOptionsHtml = (visibleSources.length > 0 ? visibleSources : ALL_SOURCES).map(src => {
-        return `<option value="${src.id}" ${defaultSource === src.id ? 'selected' : ''}>${src.name} (${src.desc})</option>`;
+        return `<option value="${src.id}" ${defaultSource === src.id ? 'selected' : ''}>${src.name} (${escapeHtml(t(src.desc))})</option>`;
     }).join('');
 
     const sourceTogglesHtml = ALL_SOURCES.map(src => {
@@ -2053,12 +1469,12 @@ function renderExtraSettings(container) {
         cbs.forEach(cb => {
             if (cb.checked) selected.push(cb.getAttribute('data-source-id'));
         });
-        enabledSources = selected.length > 0 ? selected : ['riot'];
+        enabledSources = selected.length > 0 ? selected : [ALL_SOURCES[0].id];
         Utils.Store.set(MODULE_KEY, 'enabledSources', enabledSources);
         if (!enabledSources.includes(activeSource)) {
             activeSource = enabledSources[0];
-        }
-        if (currentChampionId > 0 && widgetElement) {
+            if (widgetElement) refreshBuilds();
+        } else if (widgetElement) {
             renderWidget(currentChampionId, currentPosition, currentBuilds);
         }
     };
@@ -2089,7 +1505,7 @@ export function init(context) {
         window.HexManager.registerModule({
             id: MODULE_KEY,
             name: t('Auto Rune & Spells'),
-            description: t('Auto-imports optimal rune pages and summoner spells with Riot Recommended and Meta builds, featuring an interactive champ-select build selector widget.'),
+            description: t('Imports rune pages, summoner spells and item sets from real OP.GG and U.GG statistics or Riot recommended pages, with a champ-select build selector widget.'),
             settings: [
                 {
                     type: 'toggle',
@@ -2176,7 +1592,7 @@ export function init(context) {
                 {
                     type: 'toggle',
                     id: 'sm:autoRuneAramMode',
-                    label: t('ARAM / Arena Mode Smart Detection & Mark Spell'),
+                    label: t('Use ARAM Builds in ARAM'),
                     value: aramModeHandling,
                     onChange: (v) => {
                         aramModeHandling = v;
@@ -2231,7 +1647,6 @@ function installChampSelectEmberHook() {
                     original(...args);
                     removeWidget();
                     currentChampionId = 0;
-                    currentSession = null;
                 }
             }
         ]
@@ -2255,7 +1670,6 @@ export function load() {
             if (phase !== 'ChampSelect') {
                 removeWidget();
                 currentChampionId = 0;
-                currentSession = null;
             } else {
                 Utils.LCU.get('/lol-champ-select/v1/session').then(onChampSelectSession).catch(() => {});
             }
@@ -2283,6 +1697,5 @@ export function unload() {
     currentPhase = null;
     removeWidget();
     currentChampionId = 0;
-    currentSession = null;
     buildsCache.clear();
 }

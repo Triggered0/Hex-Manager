@@ -1,0 +1,26 @@
+# Hex-Manager agent notes
+
+- `Utils.LCU.get/put/post` throw on non-2xx and return `null` for an empty 2xx body (`core/utils.js` `requestLCU`): treat "no throw" as success, never `if (res)`.
+- Auto Rune data sources (`modules/autoRune/sources.js`) were measured on 2026-12-15:
+  - OP.GG (`lol-api-champion.op.gg`) and U.GG (`stats2.u.gg`) return real JSON with CORS `*`.
+  - LoLalytics returned an empty body, Mobalytics returned 403, and Blitz's `league-client-builds.blitz.gg` does not resolve. Don't re-add them, and don't add sources that relabel another source's data.
+- U.GG overview keys, checked with fixtures on 2026-12-15:
+  - Region `12` is the world: Ahri mid games equal the sum of every other region.
+  - Rank `17` is Emerald+, equal to rank `16` (Emerald) + `11` (Diamond+).
+  - Roles: 1 jungle, 2 support, 3 adc, 4 top, 5 mid (5 champions checked).
+  - ARAM is queue `normal_aram` → rank `8`, role `6`.
+  - The overview has exactly one rune page per role. `[region][rank][role]` is `[entry, timestamp]`, and entry index 4 is the skill order, so the U.GG tab shows a single build.
+  - U.GG perk ids come unordered, so every page goes through `orderPerks` (perkstyles slot order) before it is applied.
+- The queue is read from `/lol-gameflow/v1/session` → `gameData.queue`. The champ-select session also carries `queueId` (3140 in Practice Tool, checked live on 2026-12-15).
+- `Utils.LCU.observe` callbacks get `{ data, eventType, uri }` from both delivery paths. Pengu's `ctx.socket.observe` already passes that event, so `_subscribe` must not wrap it again. Wrapping it put the event object in `e.data` and left Auto Rune's `currentPhase` stuck as an object, so the widget never appeared (measured 2026-12-15).
+- Live checks run through CEF remote debugging at `http://127.0.0.1:8888` (CDP `Runtime.evaluate` in the client page).
+  - Practice Tool lobby: `POST /lol-lobby/v2/lobby` needs a top-level `queueId: 3140`, otherwise it returns 500 `INVALID_LOBBY`. Then call `POST /lol-lobby/v1/lobby/custom/start-champ-select`.
+  - `cancel-champ-select` drops the whole lobby.
+  - When the 90 s pick timer runs out with a hovered champion, the game launches.
+- The owner wants no close (✕) button on the champ-select widget, only minimize (2026-12-15).
+- LCU perks and item-set paths, checked against a live client on 2026-12-15:
+  - `/lol-perks/v1/recommended-pages/champion/{id}/position/{POS}/map/{11|12}` works with `MIDDLE`, `middle` and `NONE`. Its pages use `primaryPerkStyleId`, `secondaryPerkStyleId`, `perks[].id` and `summonerSpellIds`.
+  - `POST /lol-perks/v1/pages` returns 200 and makes the new page current. At the page limit it returns 400 "Max pages reached".
+  - `PUT /lol-perks/v1/pages/{id}` returns 201. `PUT /lol-perks/v1/currentpage` takes a bare id body and returns 201.
+  - `/lol-item-sets/v1/item-sets/{summonerId|accountId}/sets` both return the same sets.
+- Run the parser tests with `node --test test/autoRuneSources.test.mjs`.
