@@ -23,7 +23,8 @@ const ROUTES = {
     [`${OPGG}/arena/4`]: { body: await fixture('opgg_arena_4.json') },
     [`${UGG}/overview/16_24/normal_aram/103/1.5.0.json`]: { body: await fixture('ugg_aram_103.json') },
     [VERSIONS_URL]: { body: VERSIONS },
-    [ARAMGG(4)]: { body: ARAMGG_BODY }
+    [ARAMGG(4)]: { body: ARAMGG_BODY },
+    [`${OPGG}/aram/4/NONE`]: { body: await fixture('opgg_aram_4.json') }
 };
 
 // Network: only the routes of the running scenario answer; every request is recorded.
@@ -325,14 +326,14 @@ await scenario('mayhem-key', async () => {
     await start({ ...MAYHEM, champ: 4, settings: { aramggKey: 'test-key', source: 'ugg' } });
     eq(tabs(), ['aramgg', 'ugg'], 'source tabs');
     eq(activeTab(), 'aramgg', 'active tab');
-    eq(names('.srw-item-card'), ['AP', 'On-hit'], 'cards');
+    eq(names('.srw-item-card'), ['AP', 'On-hit', 'Crit ARAM'], 'cards');
     eq(keyed().map(r => [r.url, r.headers.Authorization]), [[ARAMGG(4), 'Bearer test-key']], 'requests carrying the key');
     const card = $$('.srw-item-card')[0];
     eq(card.querySelectorAll('.srw-item-icon').length, 6, 'items');
     eq(card.querySelector('.srw-item-icon').title, `Luden's Echo (${(188801).toLocaleString()} games)`, 'item title');
     eq(card.querySelector('.srw-item-stat .srw-wr-badge')?.textContent, '57.6%', 'item win rate');
     eq(card.querySelectorAll('.srw-build-meta .srw-wr-badge').length, 0, 'combined win rate');
-    eq(notices(), 'Data from patch 16.24', 'notices');
+    eq(notices(), 'Playstyles marked ARAM use normal ARAM data. | Data from patch 16.24', 'notices');
     noKeyShown();
     await click('.srw-item-card');
     const set = ownSet(itemSetWrites()[0]);
@@ -403,4 +404,19 @@ await scenario('replace-previous-champion', async () => {
         .map(uid => ({ uid, title: uid })) };
     await click('.srw-item-card');
     eq(itemSetWrites()[0][2].itemSets.map(s => s.uid), ['mine', 'hex-autorune-item-0', 'hex-autorune-item-1'], 'sets');
+});
+
+await scenario('mayhem-aram-fill', async () => {
+    await start({ ...MAYHEM, ...KEYED, champ: 4 });
+    await click('.srw-item-card', 2);
+    eq(managed(itemSetWrites()[0]).map(s => s.title),
+        ['Hex: Champ4 Crit ARAM (OP.GG)', 'Hex: Champ4 AP (aramgg)', 'Hex: Champ4 On-hit (aramgg)'], 'titles');
+    eq(block(ownSet(itemSetWrites()[0]), 'Core Build'), ['3094', '3031', '3085', '3032', '3036'], 'crit core');
+    eq(block(ownSet(itemSetWrites()[0]), 'Boots'), ['3020', '3008', '3009'], 'the Mayhem boots');
+});
+
+await scenario('mayhem-fill-fails', async () => {
+    await start({ ...MAYHEM, ...KEYED, champ: 4, overrides: { [`${OPGG}/aram/4/NONE`]: { fail: true } } });
+    eq(names('.srw-item-card'), ['AP', 'On-hit'], 'cards');
+    eq(notices(), 'Data from patch 16.24', 'notices');
 });

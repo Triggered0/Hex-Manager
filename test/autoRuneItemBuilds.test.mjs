@@ -7,6 +7,7 @@ import {
     isRealItem,
     itemPlaystyles,
     parseAramggItemBuilds,
+    parseOpggAramItemBuilds,
     parseOpggItemBuilds,
     parseUggItemBuild
 } from '../modules/autoRune/itemBuilds.js';
@@ -109,4 +110,24 @@ test('aramgg: at most four cards, the most played playstyles first', () => {
 test('aramgg: missing data gives no builds; URL', () => {
     for (const bad of [null, {}, { data: {} }, { data: { items: [] } }]) assert.deepEqual(parseAramggItemBuilds(bad, { itemsById }), []);
     assert.equal(aramggUrl(4), 'https://data.dtodo.cn/api/v1/en/champions/4.json');
+});
+
+test('OP.GG ARAM fill: only the playstyles asked for, from single item counts', () => {
+    const [crit, ...rest] = parseOpggAramItemBuilds(fixture('opgg_aram_4.json'), { itemsById, skip: ['ap', 'onhit'] });
+    assert.equal(rest.length, 0);
+    assert.deepEqual([crit.source, crit.playstyle, crit.aram], ['opgg', 'crit', true]);
+    assert.deepEqual(crit.items.core, [3094, 3031, 3085, 3032, 3036]);
+    assert.deepEqual(crit.items.boots, [3020, 3006, 3009]);
+    assert.deepEqual(crit.itemStats[3094], { winRate: 48.8, games: 2431 });
+    assert.deepEqual(crit.itemStats[3031], { winRate: 48.9, games: 94 });
+    const [given] = parseOpggAramItemBuilds(fixture('opgg_aram_4.json'), { itemsById, skip: ['ap', 'onhit'], boots: [3008] });
+    assert.deepEqual(given.items.boots, [3008]);
+});
+
+test('OP.GG ARAM fill: the 1% floor and missing data', () => {
+    const json = fixture('opgg_aram_4.json');
+    json.data.last_items.find(e => e.ids[0] === 3036).play = 31;   // 1% of 3175 is 31.75
+    const [crit] = parseOpggAramItemBuilds(json, { itemsById, skip: ['ap', 'onhit'] });
+    assert.deepEqual(crit.items.core, [3094, 3031, 3085, 3032]);
+    for (const bad of [null, {}, { data: {} }, { data: { last_items: [] } }]) assert.deepEqual(parseOpggAramItemBuilds(bad, { itemsById }), []);
 });

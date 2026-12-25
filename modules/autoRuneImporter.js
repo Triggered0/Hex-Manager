@@ -22,7 +22,7 @@ import {
     uggMainPosition,
     uggPatches
 } from './autoRune/sources.js';
-import { aramggUrl, parseAramggItemBuilds, parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
+import { aramggUrl, parseAramggItemBuilds, parseOpggAramItemBuilds, parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
 import { isItemMode, isOlderPatch, modeHasRunes, modeMapId, modeSources, resolveMode } from './autoRune/modes.js';
 
 const MODULE_KEY = 'autoRuneImporter';
@@ -359,7 +359,8 @@ function decorateItemBuild(raw, champId, mode) {
         championId: champId,
         mapId: modeMapId(mode),
         sourceLabel: getSource(raw.source)?.name || raw.source,
-        name: t(PLAYSTYLE_LABELS[raw.playstyle])
+        // "ARAM" marks a playstyle filled in from normal ARAM data.
+        name: raw.aram ? `${t(PLAYSTYLE_LABELS[raw.playstyle])} ARAM` : t(PLAYSTYLE_LABELS[raw.playstyle])
     };
 }
 
@@ -406,6 +407,8 @@ const ARAMGG_ERRORS = {
     429: "aramgg's daily credits or request limit are used up. Showing normal ARAM data."
 };
 
+const MAX_MAYHEM_CARDS = 4;
+
 // Mayhem with the user's key. A failed request shows the labelled ARAM card instead, uncached.
 async function loadAramggBuilds(champId) {
     const items = await ensureItemData();
@@ -419,10 +422,24 @@ async function loadAramggBuilds(champId) {
         const message = t(ARAMGG_ERRORS[e.status] || 'Could not reach aramgg. Showing normal ARAM data.');
         return { ...fallback, notices: [message, ...fallback.notices], keep: false };
     }
-    const builds = parseAramggItemBuilds(json, { itemsById: items }).map(raw => decorateItemBuild(raw, champId, 'mayhem'));
+    const mayhem = parseAramggItemBuilds(json, { itemsById: items });
+    const fill = await fetchJson(opggBuildUrl(champId, 'ARAM'))
+        .then(aram => parseOpggAramItemBuilds(aram, {
+            itemsById: items,
+            skip: mayhem.map(b => b.playstyle),
+            boots: mayhem[0]?.items.boots
+        }))
+        .catch((e) => {
+            Utils.Debug.warn('[AutoRune] ARAM fill-in failed:', e);
+            return [];
+        });
+    const added = fill.slice(0, MAX_MAYHEM_CARDS - mayhem.length);
+    const builds = [...mayhem, ...added].map(raw => decorateItemBuild(raw, champId, 'mayhem'));
     const patch = json?.meta?.gamePatch || null;
+    const notices = added.length ? [t('Playstyles marked ARAM use normal ARAM data.')] : [];
+    if (patch) notices.push(await patchNotice(patch));
     // An answer costs credits, so it is kept even when it holds no playstyle.
-    return { builds, patch, notices: patch ? [await patchNotice(patch)] : [], keep: true };
+    return { builds, patch, notices, keep: true };
 }
 
 function buildsCacheKey(mode, champId, position, source) {

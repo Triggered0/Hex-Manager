@@ -678,5 +678,6 @@
   "aramgg's daily credits or request limit are used up. Showing normal ARAM data.": "aramgg's daily credits or request limit are used up. Showing normal ARAM data.",
   "Could not reach aramgg. Showing normal ARAM data.": "Could not reach aramgg. Showing normal ARAM data.",
   "aramgg Mayhem item statistics": "aramgg Mayhem item statistics",
-  "Added item sets: {{name}} ({{source}})": "Added item sets: {{name}} ({{source}})"
+  "Added item sets: {{name}} ({{source}})": "Added item sets: {{name}} ({{source}})",
+  "Playstyles marked ARAM use normal ARAM data.": "Playstyles marked ARAM use normal ARAM data."
 }
