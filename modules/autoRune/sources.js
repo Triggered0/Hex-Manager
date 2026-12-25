@@ -43,6 +43,12 @@ export function opggBuildUrl(champId, position) {
     return `https://lol-api-champion.op.gg/api/global/champions/ranked/${champId}/${OPGG_POSITION[position]}`;
 }
 
+// mode: 'urf' | 'arena'. Arena has no positions, so its URL has no position segment.
+export function opggModeUrl(mode, champId) {
+    const base = `https://lol-api-champion.op.gg/api/global/champions/${mode}/${champId}`;
+    return mode === 'arena' ? base : `${base}/NONE`;
+}
+
 function uggUrl(kind, patch, champId, position) {
     const queue = position === 'ARAM' ? 'normal_aram' : 'ranked_solo_5x5';
     return `https://stats2.u.gg/lol/1.5/${kind}/${patch}/${queue}/${champId}/1.5.0.json`;
@@ -149,12 +155,12 @@ export function isValidPage(styles, page) {
     return Array.isArray(reordered) && reordered.every((id, i) => id === ids[i]);
 }
 
-function percent(numerator, denominator) {
+export function percent(numerator, denominator) {
     if (!denominator) return null;
     return Math.round((numerator / denominator) * 1000) / 10;
 }
 
-function idList(entry) {
+export function idList(entry) {
     return Array.isArray(entry?.ids) ? entry.ids.map(Number).filter(id => id > 0) : [];
 }
 
@@ -216,7 +222,7 @@ export function parseOpgg(json, { styles, position, limit = 4 } = {}) {
 }
 
 // Overview and builds payloads share the [region][rank][role] layout.
-function uggRoleSlice(json, position) {
+export function uggRoleSlice(json, position) {
     const isAram = position === 'ARAM';
     const rank = isAram ? UGG_RANK_OVERALL : UGG_RANK_EMERALD_PLUS;
     const role = isAram ? UGG_ARAM_ROLE : UGG_ROLE[position];
@@ -224,7 +230,7 @@ function uggRoleSlice(json, position) {
 }
 
 // Spells and items from an overview entry: per champion and role, shared by every page.
-function uggSpellsAndItems(entry) {
+export function uggSpellsAndItems(entry) {
     const [, spellBlock, starterBlock, coreBlock, , lateBlock] = entry;
     const spells = Array.isArray(spellBlock?.[2]) ? spellBlock[2].map(Number) : [];
     const coreIds = Array.isArray(coreBlock?.[2]) ? coreBlock[2].map(Number) : [];
