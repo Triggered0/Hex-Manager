@@ -180,7 +180,8 @@ const click = async (selector, index = 0) => {
 };
 const sent = (method) => calls.filter(c => c[0] === method);
 const itemSetWrites = () => calls.filter(c => c[0] === 'PUT' && c[1] === SETS_URL);
-const ownSet = (write) => write[2].itemSets.find(s => s.uid === 'hex-autorune-itemset');
+const managed = (write) => write[2].itemSets.filter(s => s.uid.startsWith('hex-autorune-item'));
+const ownSet = (write) => managed(write)[0];
 const toasts = (level) => logs.filter(l => l[0] === level).map(l => l[1]);
 const block = (set, type) => set.blocks.find(b => b.type === type)?.items.map(i => i.id);
 
@@ -194,10 +195,11 @@ await scenario('arena-apply', async () => {
     eq(set.associatedChampions, [145], 'champions');
     eq(block(set, 'Core Build'), ['226676', '223031', '223036'], 'core ids');
     eq(set.blocks.map(b => b.type), ['Core Build', 'Boots', 'Situational & Late Game'], 'blocks');
-    eq(itemSetWrites()[0][2].itemSets.map(s => s.uid), ['mine', 'hex-autorune-itemset'], 'sets');
-    eq(toasts('toast'), ['Added item set: Crit (OP.GG)'], 'toast');
+    eq(itemSetWrites()[0][2].itemSets.map(s => s.uid), ['mine', 'hex-autorune-item-0', 'hex-autorune-item-1'], 'sets');
+    eq(managed(itemSetWrites()[0]).map(s => [s.title, s.sortorder]), [['Hex: Champ145 Crit (OP.GG)', 0], ['Hex: Champ145 On-hit (OP.GG)', 1]], 'titles');
+    eq(toasts('toast'), ['Added item sets: Crit, On-hit (OP.GG)'], 'toast');
     eq(sent('POST').length + sent('PATCH').length, 0, 'rune or spell writes');
-    eq($$('.srw-item-card.applied .srw-build-name').map(el => el.textContent), ['Crit'], 'applied card');
+    eq(names('.srw-item-card.applied'), ['On-hit', 'Crit'], 'applied cards');
 });
 
 await scenario('urf-apply-both', async () => {
@@ -208,7 +210,7 @@ await scenario('urf-apply-both', async () => {
     eq(sent('PATCH').length, 1, 'spell writes');
     eq(itemSetWrites().length, 1, 'item set writes');
     eq(ownSet(itemSetWrites()[0]).associatedMaps, [11], 'maps');
-    eq($$('.srw-build-card.applied').length, 2, 'applied cards');
+    eq($$('.srw-build-card.applied').length, 4, 'applied cards');   // one rune page, three item sets
 });
 
 await scenario('auto-apply-urf', async () => {
@@ -217,8 +219,8 @@ await scenario('auto-apply-urf', async () => {
     await sleep(300);
     eq(sent('POST').length, 1, 'rune page writes');
     eq(itemSetWrites().length, 1, 'item set writes');
-    eq(ownSet(itemSetWrites()[0]).title, 'Hex: Champ22 Crit (OP.GG)', 'title');
-    eq($$('.srw-build-card.applied').length, 2, 'applied cards');
+    eq(managed(itemSetWrites()[0]).map(s => s.title), ['Hex: Champ22 Crit (OP.GG)', 'Hex: Champ22 On-hit (OP.GG)', 'Hex: Champ22 AP (OP.GG)'], 'titles');
+    eq($$('.srw-build-card.applied').length, 4, 'applied cards');
 });
 
 await scenario('item-sets-off', async () => {
@@ -387,4 +389,18 @@ await scenario('key-added-between-mayhem-games', async () => {
     eq(activeTab(), 'aramgg', 'tab with the key');
     eq(keyed().length, 1, 'aramgg requests');
     row.remove();
+});
+
+await scenario('repeated-names', async () => {
+    await start({ ...ARENA, champ: 4 });
+    await click('.srw-item-card', 2);
+    eq(managed(itemSetWrites()[0]).map(s => s.title), ['Hex: Champ4 AP 3 (OP.GG)', 'Hex: Champ4 AP (OP.GG)', 'Hex: Champ4 AP 2 (OP.GG)'], 'titles');
+});
+
+await scenario('replace-previous-champion', async () => {
+    await start(ARENA);
+    lcu[SETS_URL] = { accountId: 2, itemSets: ['mine', 'hex-autorune-item-0', 'hex-autorune-item-1', 'hex-autorune-item-2', 'hex-autorune-itemset']
+        .map(uid => ({ uid, title: uid })) };
+    await click('.srw-item-card');
+    eq(itemSetWrites()[0][2].itemSets.map(s => s.uid), ['mine', 'hex-autorune-item-0', 'hex-autorune-item-1'], 'sets');
 });

@@ -734,5 +734,6 @@
   "aramgg rejected the API key. Showing normal ARAM data.": "aramgg API anahtarını reddetti. Normal ARAM verisi gösteriliyor.",
   "aramgg's daily credits or request limit are used up. Showing normal ARAM data.": "aramgg günlük kredisi veya istek sınırı doldu. Normal ARAM verisi gösteriliyor.",
   "Could not reach aramgg. Showing normal ARAM data.": "aramgg'ye ulaşılamadı. Normal ARAM verisi gösteriliyor.",
-  "aramgg Mayhem item statistics": "aramgg Mayhem eşya istatistikleri"
+  "aramgg Mayhem item statistics": "aramgg Mayhem eşya istatistikleri",
+  "Added item sets: {{name}} ({{source}})": "Eşya setleri eklendi: {{name}} ({{source}})"
 }

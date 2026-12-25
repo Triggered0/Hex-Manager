@@ -491,7 +491,8 @@ async function refreshBuilds() {
 const PAGE_PREFIX = 'Hex: ';
 // Earlier versions of this module named their pages and item sets "Snooze: ...".
 const LEGACY_PAGE_PREFIX = 'Snooze: ';
-const ITEM_SET_UID = 'hex-autorune-itemset';
+// Every item set this module manages has a uid with this prefix.
+const ITEM_SET_PREFIX = 'hex-autorune-item';
 const LEGACY_ITEM_SET_UID = 'snooze-auto-itemset';
 
 function isManagedPage(page) {
@@ -563,10 +564,11 @@ function getItemBlocksForBuild(build) {
     ].filter(block => block.items.length > 0 && block.type);
 }
 
-async function applyItemSet(build) {
-    const champId = build.championId;
-    const blocks = getItemBlocksForBuild(build);
-    if (!champId || blocks.length === 0) return false;
+// One set per build, builds[0] first in the shop. Replaces every set this module wrote before.
+async function applyItemSets(builds) {
+    const champId = builds[0].championId;
+    const entries = builds.map(build => ({ build, blocks: getItemBlocksForBuild(build) })).filter(e => e.blocks.length);
+    if (!champId || entries.length === 0) return false;
 
     const summoner = await Utils.LCU.get('/lol-summoner/v1/current-summoner');
     if (!summoner?.summonerId) return false;
@@ -575,20 +577,22 @@ async function applyItemSet(build) {
     const current = await Utils.LCU.get(url);
     if (!Array.isArray(current?.itemSets)) throw new Error('item sets could not be read');
     const sets = current.itemSets.filter(s =>
-        s.uid !== ITEM_SET_UID && s.uid !== LEGACY_ITEM_SET_UID && !s.title?.startsWith(LEGACY_PAGE_PREFIX));
+        !s.uid?.startsWith(ITEM_SET_PREFIX) && s.uid !== LEGACY_ITEM_SET_UID && !s.title?.startsWith(LEGACY_PAGE_PREFIX));
 
     const champName = Utils.GameData?.Assets?.getChampionName?.(champId) || `Champion ${champId}`;
-    const playstyle = build.kind === 'items' ? ` ${build.name}` : '';
-    sets.push({
-        title: `${PAGE_PREFIX}${champName}${playstyle} (${build.sourceLabel})`,
-        associatedChampions: [Number(champId)],
-        associatedMaps: [build.mapId],
-        blocks,
-        preferredItemSlots: [],
-        sortorder: 0,
-        startedFrom: 'blank',
-        type: 'custom',
-        uid: ITEM_SET_UID
+    entries.forEach(({ build, blocks }, index) => {
+        const playstyle = build.setName ? ` ${build.setName}` : '';
+        sets.push({
+            title: `${PAGE_PREFIX}${champName}${playstyle} (${build.sourceLabel})`,
+            associatedChampions: [Number(champId)],
+            associatedMaps: [build.mapId],
+            blocks,
+            preferredItemSlots: [],
+            sortorder: index,
+            startedFrom: 'blank',
+            type: 'custom',
+            uid: `${ITEM_SET_PREFIX}-${index}`
+        });
     });
 
     await Utils.LCU.put(url, {
@@ -601,8 +605,8 @@ async function applyItemSet(build) {
 
 const TOAST_OPTIONS = { duration: 4000, closable: true, position: 'bottom-right' };
 
-function markApplied(build) {
-    appliedIds[build.kind] = build.id;
+function markApplied(build, ids = [build.id]) {
+    appliedIds[build.kind] = ids;
     updateWidgetActiveState();
     playHextechChime();
 
@@ -613,18 +617,37 @@ function markApplied(build) {
     }
 }
 
-// An item-only build leaves rune pages and summoner spells alone.
+// Every playstyle of the champion goes to the shop, the chosen one first. Repeated names get a number.
+function itemSetBuilds(build) {
+    const cards = currentBuilds.filter(b => b.kind === 'items' && b.championId === build.championId);
+    const all = cards.some(b => b.id === build.id) ? cards : [build];
+    const seen = {};
+    const named = all.map((b) => {
+        seen[b.name] = (seen[b.name] || 0) + 1;
+        return { ...b, setName: seen[b.name] > 1 ? `${b.name} ${seen[b.name]}` : b.name };
+    });
+    return [...named.filter(b => b.id === build.id), ...named.filter(b => b.id !== build.id)];
+}
+
+// Item-only builds leave rune pages and summoner spells alone.
 async function applyItemBuild(build, silent) {
-    const added = await applyItemSet(build).catch((e) => {
-        Utils.Debug.error('[AutoRune] Failed to apply item set:', e);
+    const builds = itemSetBuilds(build);
+    const added = await applyItemSets(builds).catch((e) => {
+        Utils.Debug.error('[AutoRune] Failed to apply item sets:', e);
         return false;
     });
     if (!added) {
         if (!silent) Utils.Toast.error(t('Could not add the item set.'), TOAST_OPTIONS);
         return false;
     }
-    markApplied(build);
-    if (!silent) Utils.Toast.success(t('Added item set: {{name}} ({{source}})', { name: build.name, source: build.sourceLabel }), TOAST_OPTIONS);
+    markApplied(build, builds.map(b => b.id));
+    if (!silent) {
+        const vars = { name: builds.map(b => b.setName).join(', '), source: build.sourceLabel };
+        const message = builds.length > 1
+            ? t('Added item sets: {{name}} ({{source}})', vars)
+            : t('Added item set: {{name}} ({{source}})', vars);
+        Utils.Toast.success(message, TOAST_OPTIONS);
+    }
     return true;
 }
 
@@ -657,7 +680,7 @@ export async function applyBuild(build, silent = false) {
         });
     }
     if (importItemSets && build.items) {
-        await applyItemSet(build).catch((e) => {
+        await applyItemSets([build]).catch((e) => {
             Utils.Debug.error('[AutoRune] Failed to apply item set:', e);
             failed.push(t('item set'));
         });
@@ -1038,13 +1061,17 @@ function createWidgetStyles() {
     document.head.appendChild(s);
 }
 
+function isApplied(id) {
+    return Object.values(appliedIds).some(ids => ids.includes(id));
+}
+
 function updateWidgetActiveState() {
     if (!widgetElement) return;
     const cards = widgetElement.querySelectorAll('.srw-build-card');
     cards.forEach(card => {
         const id = card.getAttribute('data-build-id');
         const btn = card.querySelector('.srw-apply-btn');
-        if (Object.values(appliedIds).includes(id)) {
+        if (isApplied(id)) {
             card.classList.add('applied');
             if (btn) btn.textContent = t('✓ Active');
         } else {
@@ -1105,12 +1132,12 @@ function buildStatsHtml(b) {
 }
 
 function runeCardHtml(b) {
-    const isApplied = appliedIds[b.kind] === b.id;
+    const applied = isApplied(b.id);
     const spell1 = getSpellData(b.summonerSpell1);
     const spell2 = getSpellData(b.summonerSpell2);
 
     return `
-    <div class="srw-build-card ${isApplied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
+    <div class="srw-build-card ${applied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
         <div class="srw-build-icons">
             <img class="srw-keystone-icon" src="${escapeHtml(b.keystoneIcon || b.primaryStyleIcon)}" title="${escapeHtml(b.keystoneName)}">
             ${b.subStyleIcon ? `<img class="srw-substyle-icon" src="${escapeHtml(b.subStyleIcon)}" title="${escapeHtml(b.subStyleName)}">` : ''}
@@ -1127,13 +1154,13 @@ function runeCardHtml(b) {
                 ${spell1.icon ? `<img class="srw-spell-mini" src="${spell1.icon}" onerror="this.src='${spell1.cdn}'" title="${spell1.name || 'Spell 1'}">` : ''}
                 ${spell2.icon ? `<img class="srw-spell-mini" src="${spell2.icon}" onerror="this.src='${spell2.cdn}'" title="${spell2.name || 'Spell 2'}">` : ''}
             </div>
-            <button class="srw-apply-btn">${isApplied ? t('✓ Active') : t('Apply')}</button>
+            <button class="srw-apply-btn">${applied ? t('✓ Active') : t('Apply')}</button>
         </div>
     </div>`;
 }
 
 function itemCardHtml(b) {
-    const isApplied = appliedIds[b.kind] === b.id;
+    const applied = isApplied(b.id);
     const icons = b.items.core.map((id) => {
         const item = itemsById.get(id);
         const stat = b.itemStats?.[id];
@@ -1150,10 +1177,10 @@ function itemCardHtml(b) {
         <div class="srw-build-info">${name}<div class="srw-build-meta">${buildStatsHtml(b)}</div></div>`;
 
     return `
-    <div class="srw-build-card srw-item-card ${isApplied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
+    <div class="srw-build-card srw-item-card ${applied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
         ${body}
         <div class="srw-build-actions">
-            <button class="srw-apply-btn">${isApplied ? t('✓ Active') : t('Apply')}</button>
+            <button class="srw-apply-btn">${applied ? t('✓ Active') : t('Apply')}</button>
         </div>
     </div>`;
 }
