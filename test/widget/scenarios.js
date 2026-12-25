@@ -280,3 +280,33 @@ await scenario('reroll-during-auto-apply', async () => {
     await sleep(4000);
     eq(itemSetWrites().map(w => ownSet(w).associatedChampions), [[4]], 'item sets written');
 });
+
+function renderSettings(m) {
+    let registered;
+    window.HexManager = { registerModule: (module) => { registered = module; } };
+    m.init();
+    delete window.HexManager;
+    const row = document.createElement('div');
+    document.body.appendChild(row);
+    registered.settings.find(s => s.type === 'custom').render(row);
+    return row;
+}
+
+await scenario('key-setting', async () => {
+    const row = renderSettings(await start(ARENA));
+    const input = row.querySelector('#srw-aramgg-key');
+    check(input, 'no key input');
+    eq([input.type, input.autocomplete], ['password', 'off'], 'input attributes');
+    input.value = '  test-key ';
+    input.dispatchEvent(new Event('change'));
+    await sleep(300);
+    eq(store.aramggKey, 'test-key', 'stored key');
+    eq(input.value, '', 'input value');
+    check(!row.outerHTML.includes('test-key'), 'key in the settings DOM');
+    check(!JSON.stringify(logs).includes('test-key'), 'key in a log or toast');
+    eq(toasts('toast'), ['aramgg key saved.'], 'toast');
+    row.querySelector('#srw-aramgg-remove').click();
+    await sleep(300);
+    eq(store.aramggKey, '', 'removed key');
+    row.remove();
+});

@@ -43,6 +43,8 @@ let widgetOpacity = 0.96; // 0.60 - 1.0
 let autoCollapseOnApply = false;
 let playApplySound = true;
 let junglerSmiteHandling = true;
+// The user's own aramgg key; unlocks Mayhem item statistics. Never logged or rendered.
+let aramggKey = '';
 let aramModeHandling = true;
 let savedPosition = null; // { h: 'left'|'right', v: 'top'|'bottom', x, y }: px gaps to those two window edges
 
@@ -168,6 +170,7 @@ function loadSettings() {
     junglerSmiteHandling = Utils.Store.get(MODULE_KEY, 'junglerSmiteHandling') ?? true;
     aramModeHandling = Utils.Store.get(MODULE_KEY, 'aramModeHandling') ?? true;
     savedPosition = Utils.Store.get(MODULE_KEY, 'savedPosition') || null;
+    aramggKey = Utils.Store.get(MODULE_KEY, 'aramggKey') || '';
 }
 
 function getStyleInfo(styleId) {
@@ -1483,6 +1486,21 @@ async function onChampSelectSession(session) {
 // Settings & Lifecycle
 // ---------------------------------------------------------
 
+const KEY_MASK = '••••••••';
+
+function saveAramggKey(key) {
+    aramggKey = key;
+    Utils.Store.set(MODULE_KEY, 'aramggKey', key);
+    // Mayhem results depend on the key.
+    for (const cacheKey of [...buildsCache.keys()]) {
+        if (cacheKey.startsWith('mayhem_')) buildsCache.delete(cacheKey);
+    }
+    if (widgetElement && currentMode === 'mayhem') {
+        activeSource = visibleSourceIds()[0];
+        refreshBuilds();
+    }
+}
+
 function renderExtraSettings(container) {
     const visibleSources = ALL_SOURCES.filter(s => enabledSources.includes(s.id));
     const sourceOptionsHtml = (visibleSources.length > 0 ? visibleSources : ALL_SOURCES).map(src => {
@@ -1569,7 +1587,17 @@ function renderExtraSettings(container) {
                 </div>
             </div>
 
-            <!-- Row 4: Source Customizer -->
+            <!-- Row 4: aramgg key -->
+            <div style="background:rgba(255,255,255,0.02);border:1px solid rgba(200,170,110,0.15);border-radius:8px;padding:12px;">
+                <div style="font-size:13px;font-weight:700;color:#c8aa6e;margin-bottom:4px;">${t('aramgg API Key')}</div>
+                <div style="font-size:11px;color:#8a9aaa;margin-bottom:8px;">${t('Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).')}</div>
+                <div style="display:flex;gap:8px;">
+                    <input type="password" id="srw-aramgg-key" autocomplete="off" placeholder="${aramggKey ? KEY_MASK : escapeHtml(t('Paste your key'))}" style="flex:1;background:#111;color:#f0e6d2;border:1px solid #3e2e13;padding:6px 10px;border-radius:4px;outline:none;">
+                    <button id="srw-aramgg-remove" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);color:#8a9aaa;padding:6px 10px;border-radius:4px;font-size:12px;cursor:pointer;">${t('Remove Key')}</button>
+                </div>
+            </div>
+
+            <!-- Row 5: Source Customizer -->
             <div style="background:rgba(255,255,255,0.02);border:1px solid rgba(200,170,110,0.15);border-radius:8px;padding:12px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
                     <div>
@@ -1587,6 +1615,22 @@ function renderExtraSettings(container) {
             </div>
         </div>
     `;
+
+    const keyInput = container.querySelector('#srw-aramgg-key');
+    keyInput?.addEventListener('change', () => {
+        const key = keyInput.value.trim();
+        keyInput.value = '';
+        if (!key) return;
+        saveAramggKey(key);
+        keyInput.placeholder = KEY_MASK;
+        Utils.Toast.success(t('aramgg key saved.'));
+    });
+    container.querySelector('#srw-aramgg-remove')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        saveAramggKey('');
+        keyInput.value = '';
+        keyInput.placeholder = t('Paste your key');
+    });
 
     const collapseCb = container.querySelector('#srw-auto-collapse-cb');
     collapseCb?.addEventListener('change', (e) => {

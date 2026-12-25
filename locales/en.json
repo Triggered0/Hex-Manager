@@ -668,5 +668,10 @@
   "{{source}} has no item data for this champion.": "{{source}} has no item data for this champion.",
   "Boots": "Boots",
   "Added item set: {{name}} ({{source}})": "Added item set: {{name}} ({{source}})",
-  "Could not add the item set.": "Could not add the item set."
+  "Could not add the item set.": "Could not add the item set.",
+  "aramgg API Key": "aramgg API Key",
+  "Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).": "Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).",
+  "Paste your key": "Paste your key",
+  "Remove Key": "Remove Key",
+  "aramgg key saved.": "aramgg key saved."
 }
