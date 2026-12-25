@@ -131,6 +131,7 @@ export const ALL_SOURCES = [
 ];
 
 // Mayhem only, and only with the user's key, so it stays out of ALL_SOURCES and the source settings.
+const ARAMGG_KEY_PAGE = 'data.dtodo.cn/developer.html';
 const ARAMGG_SOURCE = { id: 'aramgg', name: 'aramgg', domain: 'data.dtodo.cn', desc: 'aramgg Mayhem item statistics' };
 
 function getSource(id) {
@@ -1741,7 +1742,8 @@ function renderExtraSettings(container) {
             <!-- Row 4: aramgg key -->
             <div style="background:rgba(255,255,255,0.02);border:1px solid rgba(200,170,110,0.15);border-radius:8px;padding:12px;">
                 <div style="font-size:13px;font-weight:700;color:#c8aa6e;margin-bottom:4px;">${t('aramgg API Key')}</div>
-                <div style="font-size:11px;color:#8a9aaa;margin-bottom:8px;">${t('Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).')}</div>
+                <div style="font-size:11px;color:#8a9aaa;margin-bottom:8px;">${t('Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).')
+                    .replace(ARAMGG_KEY_PAGE, `<a class="srw-key-link" href="https://${ARAMGG_KEY_PAGE}" style="color:#c8aa6e;text-decoration:underline;cursor:pointer;">${ARAMGG_KEY_PAGE}</a>`)}</div>
                 <div style="display:flex;gap:8px;">
                     <input type="password" id="srw-aramgg-key" autocomplete="off" placeholder="${aramggKey ? KEY_MASK : escapeHtml(t('Paste your key'))}" style="flex:1;background:#111;color:#f0e6d2;border:1px solid #3e2e13;padding:6px 10px;border-radius:4px;outline:none;">
                     <button id="srw-aramgg-remove" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);color:#8a9aaa;padding:6px 10px;border-radius:4px;font-size:12px;cursor:pointer;">${t('Remove Key')}</button>
@@ -1767,6 +1769,11 @@ function renderExtraSettings(container) {
         </div>
     `;
 
+    // The client opens window.open targets in the default browser; a plain link would navigate the client.
+    container.querySelector('.srw-key-link')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        window.open(e.currentTarget.href, '_blank');
+    });
     const keyInput = container.querySelector('#srw-aramgg-key');
     keyInput?.addEventListener('change', () => {
         const key = keyInput.value.trim();

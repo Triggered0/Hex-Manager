@@ -492,3 +492,20 @@ await scenario('cache-limit', async () => {
     eq(keys.length, 150, 'entries');
     check(!keys.includes('old_0') && keys.includes('old_1'), 'the oldest entry is dropped');
 });
+
+await scenario('key-page-link', async () => {
+    const row = renderSettings(await start(ARENA));
+    const link = row.querySelector('a.srw-key-link');
+    check(link, 'no link');
+    const opened = [];
+    const keep = window.open;
+    window.open = (...args) => { opened.push(args); return null; };
+    try {
+        // false: the client page itself must not navigate.
+        eq(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), false, 'default prevented');
+    } finally {
+        window.open = keep;
+        row.remove();
+    }
+    eq(opened, [['https://data.dtodo.cn/developer.html', '_blank']], 'opened');
+});
