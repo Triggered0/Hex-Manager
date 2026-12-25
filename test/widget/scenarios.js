@@ -1,0 +1,168 @@
+// One entry per widget behaviour; each gets a fresh instance of the importer module.
+import { calls, logs, lcu, lcuFail, store, reset, emit } from './stub.js';
+
+const realFetch = window.fetch.bind(window);
+const fixture = async (name) => (await realFetch(`/test/fixtures/autoRune/${name}`)).json();
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+const PERKSTYLES = await fixture('perkstyles.json');
+const ITEMS = await fixture('items.json');
+const VERSIONS = await fixture('ugg_versions.json');
+
+const OPGG = 'https://lol-api-champion.op.gg/api/global/champions';
+const UGG = 'https://stats2.u.gg/lol/1.5';
+const VERSIONS_URL = 'https://static.bigbrain.gg/assets/lol/riot_patch_update/prod/ugg/ugg-api-versions.json';
+const SETS_URL = '/lol-item-sets/v1/item-sets/1/sets';
+const ROUTES = {
+    [`${OPGG}/ranked/103/MID`]: { body: await fixture('opgg_ranked_103_MID.json') },
+    [`${OPGG}/urf/22/NONE`]: { body: await fixture('opgg_urf_22.json') },
+    [`${OPGG}/arena/145`]: { body: await fixture('opgg_arena_145.json') },
+    [`${OPGG}/arena/4`]: { body: await fixture('opgg_arena_4.json') },
+    [`${UGG}/overview/16_24/normal_aram/103/1.5.0.json`]: { body: await fixture('ugg_aram_103.json') },
+    [VERSIONS_URL]: { body: VERSIONS }
+};
+
+// Network: only the routes of the running scenario answer; every request is recorded.
+let requests = [];
+let routes = {};
+window.fetch = async (url, options = {}) => {
+    requests.push({ url: String(url), headers: { ...options.headers } });
+    const route = routes[url];
+    if (!route) return new Response('{}', { status: 404 });
+    if (route.delay) await sleep(route.delay);
+    if (route.fail) throw new TypeError('Failed to fetch');
+    return new Response(JSON.stringify(route.body), { status: route.status || 200 });
+};
+
+let gameId = 0;
+function session({ champ, position = '', extra = {} }) {
+    return {
+        gameId,
+        localPlayerCellId: 0,
+        myTeam: [{ cellId: 0, championId: champ, assignedPosition: position }],
+        actions: [],
+        ...extra
+    };
+}
+
+function setGame({ mode = 'CLASSIC', queueId = 420, ...rest }) {
+    gameId++;
+    lcu['/lol-gameflow/v1/session'] = { gameData: { queue: { id: queueId, gameMode: mode } } };
+    lcu['/lol-champ-select/v1/session'] = session(rest);
+}
+
+let instance = 0;
+let current = null;
+async function start({ settings = {}, overrides = {}, ...game }) {
+    reset();
+    requests = [];
+    routes = { ...ROUTES, ...overrides };
+    Object.assign(store, settings);
+    Object.assign(lcu, {
+        '/lol-game-data/assets/v1/perkstyles.json': PERKSTYLES,
+        '/lol-game-data/assets/v1/perks.json': [],
+        '/lol-game-data/assets/v1/items.json': ITEMS,
+        '/lol-gameflow/v1/gameflow-phase': 'ChampSelect',
+        '/lol-perks/v1/pages': [],
+        '/lol-summoner/v1/current-summoner': { summonerId: 1, accountId: 2 },
+        [SETS_URL]: { accountId: 2, itemSets: [{ uid: 'mine', title: 'My set' }] }
+    });
+    setGame(game);
+    current = await import(`/modules/autoRuneImporter.js?n=${++instance}`);
+    current.load();
+    await sleep(500);
+    return current;
+}
+
+function eq(actual, expected, label) {
+    const a = JSON.stringify(actual);
+    const e = JSON.stringify(expected);
+    if (a !== e) throw new Error(`${label}: expected ${e}, got ${a}`);
+}
+
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+const names = (selector) => $$(`${selector} .srw-build-name`).map(el => el.textContent.trim());
+
+export const results = [];
+async function scenario(name, run) {
+    try {
+        await run();
+        results.push({ name });
+    } catch (e) {
+        results.push({ name, error: e.message });
+    } finally {
+        current?.unload();
+        current = null;
+    }
+}
+
+await scenario('ranked-cards', async () => {
+    await start({ champ: 103, position: 'middle' });
+    eq($$('.srw-build-card').length, 4, 'rune cards');
+});
+
+const ARENA = { mode: 'CHERRY', queueId: 1750, champ: 145 };
+const URF = { mode: 'URF', queueId: 900, champ: 22 };
+const MAYHEM = { mode: 'KIWI', queueId: 2400, champ: 103 };
+const RUNE_CARD = '.srw-build-card:not(.srw-item-card)';
+const tabs = () => $$('.srw-source-pill').map(el => el.dataset.src);
+const notices = () => $$('.srw-notice').map(el => el.textContent.trim()).join(' | ');
+const check = (ok, label) => { if (!ok) throw new Error(label); };
+
+async function arenaCards(extra) {
+    await start({ ...ARENA, extra });
+    eq(names('.srw-item-card'), ['On-hit', 'Crit'], 'item cards');
+    eq($$('.srw-item-card')[0]?.querySelectorAll('.srw-item-icon').length, 3, 'core icons');
+    eq($$('.srw-keystone-icon').length, 0, 'keystone icons');
+    eq($$('.srw-role-select').length, 0, 'role select');
+    eq(tabs(), ['opgg'], 'source tabs');
+}
+await scenario('arena-cards', () => arenaCards({}));
+await scenario('arena-perk-flags', () => arenaCards({ allowPerks: false }));
+
+await scenario('urf-sections', async () => {
+    await start(URF);
+    eq($$(RUNE_CARD).length, 4, 'rune cards');
+    eq($$('.srw-item-card').length, 3, 'item cards');
+    eq($$('.srw-section-title').length, 2, 'section titles');
+    eq(notices(), 'Data from patch 16.04, older than the live patch 16.24', 'notice');
+    eq(requests.filter(r => r.url.startsWith(OPGG)).length, 1, 'OP.GG requests');
+});
+
+await scenario('urf-no-data', async () => {
+    await start({ ...URF, overrides: { [`${OPGG}/urf/22/NONE`]: { body: { meta: { version: '16.04' }, data: { runes: [], core_items: [] } } } } });
+    eq($$('.srw-build-card').length, 0, 'cards');
+    check(document.querySelector('.srw-body')?.textContent.includes('OP.GG has no item data for this champion.'), 'no-data text missing');
+    eq(requests.filter(r => r.url.includes('/ranked/')).length, 0, 'ranked requests');
+});
+
+await scenario('mayhem-no-key', async () => {
+    await start(MAYHEM);
+    eq(names('.srw-item-card'), ['AP'], 'item cards');
+    eq(tabs(), ['ugg'], 'source tabs');
+    eq(notices(), 'Normal ARAM data, not Mayhem. | Data from patch 16.24', 'notices');
+});
+
+await scenario('hidden-modes', async () => {
+    for (const [mode, queueId] of [['KIWI_JADE', 2450], ['ONEFORALL', 1020], ['NEXUSBLITZ', 1300]]) {
+        await start({ mode, queueId, champ: 103 });
+        eq($$('#snooze-rune-widget').length, 0, `${mode} widget`);
+        eq(requests.length, 0, `${mode} requests`);
+        current.unload();
+    }
+});
+
+await scenario('patch-unknown', async () => {
+    await start({ ...URF, overrides: { [VERSIONS_URL]: { fail: true } } });
+    eq(notices(), 'Data from patch 16.04', 'notice');
+    eq($$('.srw-item-card').length, 3, 'item cards');
+});
+
+await scenario('source-reset', async () => {
+    await start({ ...ARENA, settings: { source: 'ugg' } });
+    eq(tabs(), ['opgg'], 'arena tabs');
+    setGame({ champ: 103, position: 'middle' });
+    emit('/lol-champ-select/v1/session', lcu['/lol-champ-select/v1/session']);
+    await sleep(500);
+    eq(document.querySelector('.srw-source-pill.active')?.dataset.src, 'ugg', 'active tab');
+});

@@ -654,5 +654,16 @@
   "{{count}} games": "{{count}} games",
   "OP.GG Emerald+ statistics (global)": "OP.GG Emerald+ statistics (global)",
   "U.GG Emerald+ statistics (world)": "U.GG Emerald+ statistics (world)",
-  "Riot recommended pages (client)": "Riot recommended pages (client)"
+  "Riot recommended pages (client)": "Riot recommended pages (client)",
+  "Crit": "Crit",
+  "On-hit": "On-hit",
+  "AP": "AP",
+  "AD": "AD",
+  "Tank": "Tank",
+  "Runes": "Runes",
+  "Items (counted separately from runes)": "Items (counted separately from runes)",
+  "Data from patch {{patch}}": "Data from patch {{patch}}",
+  "Data from patch {{patch}}, older than the live patch {{live}}": "Data from patch {{patch}}, older than the live patch {{live}}",
+  "Normal ARAM data, not Mayhem.": "Normal ARAM data, not Mayhem.",
+  "{{source}} has no item data for this champion.": "{{source}} has no item data for this champion."
 }

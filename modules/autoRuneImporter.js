@@ -12,6 +12,7 @@ import {
     normalizePosition,
     opggBuildUrl,
     opggMainPosition,
+    opggModeUrl,
     parseOpgg,
     parseRiotRecommended,
     parseUgg,
@@ -21,6 +22,8 @@ import {
     uggMainPosition,
     uggPatches
 } from './autoRune/sources.js';
+import { parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
+import { isItemMode, isOlderPatch, modeHasRunes, modeMapId, modeSources, resolveMode } from './autoRune/modes.js';
 
 const MODULE_KEY = 'autoRuneImporter';
 
@@ -49,9 +52,12 @@ let currentChampionId = 0;
 let currentPosition = '';
 let currentQueueId = 0;
 let currentGameMode = '';
+// The resolved mode of the latest game that had one (see modes.js).
+let currentMode = null;
 let queueInfoPromise = Promise.resolve();
 let activeSource = 'opgg';
 let currentBuilds = [];
+let currentNotices = [];
 let appliedBuildId = null;
 // Champion the current game was auto-applied for; ARAM rerolls and swaps change it after lock.
 let autoAppliedChampionId = 0;
@@ -115,6 +121,20 @@ export const ALL_SOURCES = [
         customHtml: `<svg role="img" viewBox="0 0 24 24" width="14" height="14" fill="#c8aa6e" style="flex-shrink:0;"><title>League of Legends</title><path d="m1.912 0 1.212 2.474v19.053L1.912 24h14.73l1.337-4.682H8.33V0ZM12 1.516c-.913 0-1.798.112-2.648.312v1.74a9.738 9.738 0 0 1 2.648-.368c5.267 0 9.536 4.184 9.536 9.348a9.203 9.203 0 0 1-2.3 6.086l-.273.954-.602 2.112c2.952-1.993 4.89-5.335 4.89-9.122C23.25 6.468 18.213 1.516 12 1.516Zm0 2.673c-.924 0-1.814.148-2.648.414v13.713h8.817a8.246 8.246 0 0 0 2.36-5.768c0-4.617-3.818-8.359-8.529-8.359zM2.104 7.312A10.858 10.858 0 0 0 .75 12.576c0 1.906.492 3.7 1.355 5.266z"/></svg>`
     }
 ];
+
+function getSource(id) {
+    return ALL_SOURCES.find(s => s.id === id);
+}
+
+// Source tabs for the current mode; the active one is always among them.
+function visibleSourceIds() {
+    return modeSources(currentMode || 'ranked', { enabledSources });
+}
+
+function ensureActiveSource() {
+    const ids = visibleSourceIds();
+    if (!ids.includes(activeSource)) activeSource = ids[0] || 'riot';
+}
 
 function getSourceLogoHtml(src) {
     if (src.customHtml) return src.customHtml;
@@ -198,6 +218,7 @@ function playHextechChime() {
 const FETCH_TIMEOUT_MS = 6000;
 let perkStylesData = null;
 let perksById = new Map();
+let itemsById = new Map();
 let uggPatchList = null;
 let opggChampionList = null;
 
@@ -220,6 +241,19 @@ async function ensurePerkData() {
     return styles;
 }
 
+async function ensureItemData() {
+    if (itemsById.size) return itemsById;
+    const items = await Utils.LCU.get('/lol-game-data/assets/v1/items.json');
+    if (!Array.isArray(items)) throw new Error('items.json is not a list');
+    itemsById = new Map(items.map(i => [i.id, i]));
+    return itemsById;
+}
+
+async function ensureUggPatches() {
+    if (!uggPatchList?.length) uggPatchList = uggPatches(await fetchJson(UGG_VERSIONS_URL));
+    return uggPatchList;
+}
+
 async function fetchOpggBuilds(champId, position) {
     const styles = await ensurePerkData();
     let pos = position;
@@ -232,9 +266,8 @@ async function fetchOpggBuilds(champId, position) {
 
 async function fetchUggBuilds(champId, position) {
     const styles = await ensurePerkData();
-    if (!uggPatchList?.length) uggPatchList = uggPatches(await fetchJson(UGG_VERSIONS_URL));
     // A patch released hours ago may not have the champion yet: fall back one patch.
-    for (const patch of uggPatchList.slice(0, 2)) {
+    for (const patch of (await ensureUggPatches()).slice(0, 2)) {
         const json = await fetchJson(uggBuildUrl(patch, champId, position)).catch(() => null);
         if (!json) continue;
         const pos = position || uggMainPosition(json);
@@ -280,10 +313,13 @@ function decorateBuild(raw, champId) {
     const keystoneId = raw.selectedPerkIds[0];
     const ks = getKeystoneInfo(keystoneId, raw.primaryStyleId);
     const [spell1, spell2] = resolveSpells(raw);
-    const src = ALL_SOURCES.find(s => s.id === raw.source);
+    const src = getSource(raw.source);
 
     return {
         ...raw,
+        kind: 'runes',
+        championId: champId,
+        mapId: raw.position === 'ARAM' ? 12 : 11,
         id: `${raw.source}-${champId}-${raw.position || 'ANY'}-${raw.variant}`,
         sourceLabel: src?.name || raw.source,
         name: `${ks.name} + ${sub.name}`,
@@ -303,19 +339,78 @@ function decorateBuild(raw, champId) {
     };
 }
 
-function buildsCacheKey(champId, position, source) {
-    return `${champId}_${position || 'ANY'}_${source}`;
+const PLAYSTYLE_LABELS = { crit: 'Crit', onhit: 'On-hit', ap: 'AP', ad: 'AD', tank: 'Tank' };
+
+function decorateItemBuild(raw, champId, mode) {
+    return {
+        ...raw,
+        id: `${raw.source}-${champId}-item-${raw.variant}`,
+        championId: champId,
+        mapId: modeMapId(mode),
+        sourceLabel: getSource(raw.source)?.name || raw.source,
+        name: t(PLAYSTYLE_LABELS[raw.playstyle])
+    };
+}
+
+// The patch the data is from, marked when the live game is newer.
+async function patchNotice(patch) {
+    const patches = await ensureUggPatches().catch(() => []);
+    const live = patches[0]?.replace('_', '.');
+    return isOlderPatch(patch, live)
+        ? t('Data from patch {{patch}}, older than the live patch {{live}}', { patch, live })
+        : t('Data from patch {{patch}}', { patch });
+}
+
+// URF and Arena: one OP.GG payload holds the runes (URF only) and the item cores.
+async function loadOpggModeBuilds(mode, champId) {
+    const [items, styles, json] = await Promise.all([
+        ensureItemData(),
+        modeHasRunes(mode) ? ensurePerkData() : null,
+        fetchJson(opggModeUrl(mode, champId))
+    ]);
+    const runes = styles ? parseOpgg(json, { styles, position: '' }).map(b => ({ ...b, items: null })) : [];
+    const builds = [
+        ...runes.map(raw => decorateBuild(raw, champId)),
+        ...parseOpggItemBuilds(json, { itemsById: items }).map(raw => decorateItemBuild(raw, champId, mode))
+    ];
+    const patch = json?.meta?.version || null;
+    return { builds, patch, notices: patch ? [await patchNotice(patch)] : [] };
+}
+
+// Mayhem: U.GG has no Mayhem item data, so this is its normal ARAM file, labelled as such.
+async function loadUggMayhemBuilds(champId) {
+    const items = await ensureItemData();
+    for (const key of (await ensureUggPatches()).slice(0, 2)) {
+        const json = await fetchJson(uggBuildUrl(key, champId, 'ARAM')).catch(() => null);
+        const builds = parseUggItemBuild(json, { itemsById: items }).map(raw => decorateItemBuild(raw, champId, 'mayhem'));
+        if (!builds.length) continue;
+        const patch = key.replace('_', '.');
+        return { builds, patch, notices: [t('Normal ARAM data, not Mayhem.'), await patchNotice(patch)] };
+    }
+    return { builds: [], patch: null, notices: [] };
+}
+
+function buildsCacheKey(mode, champId, position, source) {
+    return `${mode}_${champId}_${position || 'ANY'}_${source}`;
 }
 
 // Throws on network/LCU errors so the widget can tell "failed" apart from "no data".
-async function loadBuildsBySource(champId, position, source) {
-    const key = buildsCacheKey(champId, position, source);
+async function loadBuilds(mode, champId, position, source) {
+    const key = buildsCacheKey(mode, champId, position, source);
     if (buildsCache.has(key)) return buildsCache.get(key);
-    const fetcher = SOURCE_FETCHERS[source];
-    if (!fetcher || !champId) return [];
-    const builds = (await fetcher(champId, position)).map(raw => decorateBuild(raw, champId));
-    if (builds.length) buildsCache.set(key, builds);
-    return builds;
+
+    let result;
+    if (mode === 'urf' || mode === 'arena') {
+        result = await loadOpggModeBuilds(mode, champId);
+    } else if (mode === 'mayhem') {
+        result = await loadUggMayhemBuilds(champId);
+    } else {
+        const fetcher = SOURCE_FETCHERS[source];
+        const raws = fetcher ? await fetcher(champId, position) : [];
+        result = { builds: raws.map(raw => decorateBuild(raw, champId)), patch: null, notices: [] };
+    }
+    if (result.builds.length) buildsCache.set(key, result);
+    return result;
 }
 
 // Loads builds for the current champion/position/source and renders them. Returns null when a
@@ -323,32 +418,35 @@ async function loadBuildsBySource(champId, position, source) {
 let buildsRequestSeq = 0;
 async function refreshBuilds() {
     const seq = ++buildsRequestSeq;
+    ensureActiveSource();
     const champId = currentChampionId;
     const position = currentPosition;
     const source = activeSource;
+    const mode = currentMode || 'ranked';
 
     if (!champId) {
         currentBuilds = [];
         renderWidget(0, position, []);
         return [];
     }
-    if (!buildsCache.has(buildsCacheKey(champId, position, source))) {
+    if (!buildsCache.has(buildsCacheKey(mode, champId, position, source))) {
         renderWidget(champId, position, null);
     }
 
-    let builds = [];
+    let result = { builds: [], notices: [] };
     let failed = false;
     try {
-        builds = await loadBuildsBySource(champId, position, source);
+        result = await loadBuilds(mode, champId, position, source);
     } catch (e) {
         failed = true;
         Utils.Debug.error(`[AutoRune] ${source} builds failed for champion ${champId} (${position || 'any role'}):`, e);
     }
     if (seq !== buildsRequestSeq) return null;
 
-    currentBuilds = builds;
-    renderWidget(champId, position, builds, failed);
-    return builds;
+    currentBuilds = result.builds;
+    currentNotices = result.notices;
+    renderWidget(champId, position, currentBuilds, failed);
+    return currentBuilds;
 }
 
 // ---------------------------------------------------------
@@ -723,6 +821,27 @@ function createWidgetStyles() {
         gap: 6px;
         flex-shrink: 0;
     }
+    .srw-item-icon {
+        width: 30px;
+        height: 30px;
+        border-radius: 5px;
+        border: 1px solid rgba(200, 170, 110, 0.45);
+        background: #010a13;
+        object-fit: cover;
+    }
+    .srw-notice {
+        font-size: 11px;
+        line-height: 1.4;
+        color: #8a9aaa;
+    }
+    .srw-section-title {
+        font-size: 10px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: #c8aa6e;
+        margin-top: 2px;
+    }
     .srw-keystone-icon {
         width: 36px;
         height: 36px;
@@ -893,6 +1012,74 @@ function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
+function buildStatsHtml(b) {
+    const games = b.kind === 'items' ? b.games : b.gamesCount;
+    const winRate = typeof b.winRate === 'number' ? b.winRate.toFixed(1) : b.winRate;
+    return `${games ? `<span class="srw-tag-badge">${escapeHtml(t('{{count}} games', { count: games.toLocaleString() }))}</span>` : ''}
+        ${winRate ? `<span class="srw-wr-badge">${winRate}% WR</span>` : ''}`;
+}
+
+function runeCardHtml(b) {
+    const isApplied = b.id === appliedBuildId;
+    const spell1 = getSpellData(b.summonerSpell1);
+    const spell2 = getSpellData(b.summonerSpell2);
+
+    return `
+    <div class="srw-build-card ${isApplied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
+        <div class="srw-build-icons">
+            <img class="srw-keystone-icon" src="${escapeHtml(b.keystoneIcon || b.primaryStyleIcon)}" title="${escapeHtml(b.keystoneName)}">
+            ${b.subStyleIcon ? `<img class="srw-substyle-icon" src="${escapeHtml(b.subStyleIcon)}" title="${escapeHtml(b.subStyleName)}">` : ''}
+        </div>
+        <div class="srw-build-info">
+            <div class="srw-build-name">${escapeHtml(b.name)}</div>
+            <div class="srw-build-meta">
+                ${buildStatsHtml(b)}
+                ${b.pickRate ? `<span>${b.pickRate}% Pick</span>` : ''}
+            </div>
+        </div>
+        <div class="srw-build-actions">
+            <div class="srw-spells-preview">
+                ${spell1.icon ? `<img class="srw-spell-mini" src="${spell1.icon}" onerror="this.src='${spell1.cdn}'" title="${spell1.name || 'Spell 1'}">` : ''}
+                ${spell2.icon ? `<img class="srw-spell-mini" src="${spell2.icon}" onerror="this.src='${spell2.cdn}'" title="${spell2.name || 'Spell 2'}">` : ''}
+            </div>
+            <button class="srw-apply-btn">${isApplied ? t('✓ Active') : t('Apply')}</button>
+        </div>
+    </div>`;
+}
+
+function itemCardHtml(b) {
+    const isApplied = b.id === appliedBuildId;
+    const icons = b.items.core.map((id) => {
+        const item = itemsById.get(id);
+        return `<img class="srw-item-icon" src="${escapeHtml(item?.iconPath)}" title="${escapeHtml(item?.name)}">`;
+    }).join('');
+
+    return `
+    <div class="srw-build-card srw-item-card ${isApplied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
+        <div class="srw-build-icons">${icons}</div>
+        <div class="srw-build-info">
+            <div class="srw-build-name">${escapeHtml(b.name)}</div>
+            <div class="srw-build-meta">${buildStatsHtml(b)}</div>
+        </div>
+        <div class="srw-build-actions">
+            <button class="srw-apply-btn">${isApplied ? t('✓ Active') : t('Apply')}</button>
+        </div>
+    </div>`;
+}
+
+// Runes first, then items; titles only when both are listed.
+function buildListHtml(builds) {
+    const noticesHtml = currentNotices.map(n => `<div class="srw-notice">${escapeHtml(n)}</div>`).join('');
+    const runes = builds.filter(b => b.kind !== 'items').map(runeCardHtml);
+    const items = builds.filter(b => b.kind === 'items').map(itemCardHtml);
+    const title = (text) => (runes.length && items.length ? `<div class="srw-section-title">${escapeHtml(text)}</div>` : '');
+    return [
+        noticesHtml,
+        title(t('Runes')), ...runes,
+        title(t('Items (counted separately from runes)')), ...items
+    ].join('');
+}
+
 // builds: null while loading, [] when the source has nothing (failed=true when the request errored).
 function renderWidget(champId, position, builds, failed = false) {
     if (currentPhase && currentPhase !== 'ChampSelect') {
@@ -922,14 +1109,12 @@ function renderWidget(champId, position, builds, failed = false) {
         document.body.appendChild(widgetElement);
         setupDraggable(widgetElement);
     }
-    const activeSourceInfo = ALL_SOURCES.find(s => s.id === activeSource);
+    ensureActiveSource();
+    const activeSourceInfo = getSource(activeSource);
 
     const isAutoOn = Utils.Store.get(MODULE_KEY, 'autoApplyOnLock') ?? autoApplyOnLock;
 
-    const visibleSources = ALL_SOURCES.filter(s => enabledSources.includes(s.id));
-    if (!visibleSources.some(s => s.id === activeSource)) {
-        activeSource = visibleSources[0]?.id || 'riot';
-    }
+    const visibleSources = visibleSourceIds().map(getSource).filter(Boolean);
 
     const sourcePillsHtml = visibleSources.map(src => {
         const isActive = src.id === activeSource;
@@ -952,43 +1137,13 @@ function renderWidget(champId, position, builds, failed = false) {
     } else if (!builds) {
         buildsHtml = `<div style="text-align:center;padding:24px;color:#8a9aaa;font-size:12px;">${t('Loading builds...')}</div>`;
     } else if (builds.length === 0) {
-        const message = failed
-            ? t('Could not reach {{source}}. Try another source.', { source: activeSourceInfo?.name || activeSource })
-            : t('{{source}} has no build for this champion and role.', { source: activeSourceInfo?.name || activeSource });
+        const source = activeSourceInfo?.name || activeSource;
+        let message = t('{{source}} has no build for this champion and role.', { source });
+        if (isItemMode(currentMode)) message = t('{{source}} has no item data for this champion.', { source });
+        if (failed) message = t('Could not reach {{source}}. Try another source.', { source });
         buildsHtml = `<div style="text-align:center;padding:24px;color:#8a9aaa;font-size:12px;">${escapeHtml(message)}</div>`;
     } else {
-        buildsHtml = builds.map(b => {
-            const isApplied = b.id === appliedBuildId;
-            const wrBadge = b.winRate ? `<span class="srw-wr-badge">${b.winRate}% WR</span>` : '';
-            const prBadge = b.pickRate ? `<span>${b.pickRate}% Pick</span>` : '';
-            const tagBadge = b.gamesCount ? `<span class="srw-tag-badge">${escapeHtml(t('{{count}} games', { count: b.gamesCount.toLocaleString() }))}</span>` : '';
-
-            const spell1 = getSpellData(b.summonerSpell1);
-            const spell2 = getSpellData(b.summonerSpell2);
-
-            return `
-            <div class="srw-build-card ${isApplied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
-                <div class="srw-build-icons">
-                    <img class="srw-keystone-icon" src="${escapeHtml(b.keystoneIcon || b.primaryStyleIcon)}" title="${escapeHtml(b.keystoneName)}">
-                    ${b.subStyleIcon ? `<img class="srw-substyle-icon" src="${escapeHtml(b.subStyleIcon)}" title="${escapeHtml(b.subStyleName)}">` : ''}
-                </div>
-                <div class="srw-build-info">
-                    <div class="srw-build-name">${escapeHtml(b.name)}</div>
-                    <div class="srw-build-meta">
-                        ${tagBadge}
-                        ${wrBadge}
-                        ${prBadge}
-                    </div>
-                </div>
-                <div class="srw-build-actions">
-                    <div class="srw-spells-preview">
-                        ${spell1.icon ? `<img class="srw-spell-mini" src="${spell1.icon}" onerror="this.src='${spell1.cdn}'" title="${spell1.name || 'Spell 1'}">` : ''}
-                        ${spell2.icon ? `<img class="srw-spell-mini" src="${spell2.icon}" onerror="this.src='${spell2.cdn}'" title="${spell2.name || 'Spell 2'}">` : ''}
-                    </div>
-                    <button class="srw-apply-btn">${isApplied ? t('✓ Active') : t('Apply')}</button>
-                </div>
-            </div>`;
-        }).join('');
+        buildsHtml = buildListHtml(builds);
     }
 
     const currentPosNorm = (position || '').toUpperCase();
@@ -1002,7 +1157,7 @@ function renderWidget(champId, position, builds, failed = false) {
         { val: 'ARAM', label: t('ARAM') }
     ];
 
-    const roleSelectHtml = `
+    const roleSelectHtml = isItemMode(currentMode) ? '' : `
         <select class="srw-role-select" title="${t('Change Role')}">
             ${roleOptions.map(r => {
                 const isSel = (r.val === currentPosNorm) || (!r.val && (!currentPosNorm || currentPosNorm === 'ALL'));
@@ -1147,56 +1302,6 @@ function setupDraggable(el) {
 }
 
 // ---------------------------------------------------------
-// Non-Rune Game Mode Detection (Arena, Mayhem, Swarm, TFT)
-// ---------------------------------------------------------
-
-const NO_RUNE_QUEUE_IDS = [
-    // Arena (Cherry)
-    1700, 1710, 1750,
-    // Mayhem / ARAM Mayhem (Kiwi)
-    2400, 2450, 3270, 3280,
-    // TFT
-    1090, 1100, 1110, 1130, 1160,
-    // Swarm (Strawberry)
-    1810, 1820, 1830, 1840, 1850,
-    // Tutorial
-    2000, 2010, 2020
-];
-
-const NO_RUNE_MODES = [
-    'CHERRY', 
-    'KIWI', 
-    'KIWI_JADE', 
-    'STRAWBERRY', 
-    'TFT', 
-    'TUTORIAL', 
-    'DOOM'
-];
-
-function isRuneSelectionSupported(session) {
-    if (!session) return false;
-
-    // Explicit LCU session flags if provided by client
-    if (session.hasCustomPerks === false || session.allowPerks === false || session.perksEnabled === false) {
-        return false;
-    }
-
-    // Queue ID checks
-    const qId = Number(currentQueueId || session.queueId || 0);
-    if (qId > 0 && NO_RUNE_QUEUE_IDS.includes(qId)) {
-        return false;
-    }
-
-    // Game mode / queue type string checks
-    const gameMode = (currentGameMode || session.gameMode || session.gameType || session.queueType || '').toUpperCase();
-    if (NO_RUNE_MODES.some(m => gameMode.includes(m))) {
-        return false;
-    }
-
-    return true;
-}
-
-// ---------------------------------------------------------
 // Champ Select Session Watcher
 // ---------------------------------------------------------
 
@@ -1229,9 +1334,17 @@ async function onChampSelectSession(session) {
     }
     await queueInfoPromise;
 
-    if (!isRuneSelectionSupported(session)) {
+    const mode = resolveMode(currentGameMode, Number(currentQueueId || session.queueId || 0));
+    const perksDisabled = session.hasCustomPerks === false || session.allowPerks === false || session.perksEnabled === false;
+    if (!mode || (modeHasRunes(mode) && perksDisabled)) {
         removeWidget();
         return;
+    }
+    if (mode !== currentMode) {
+        // A tab that only the previous mode forced must not stick.
+        currentMode = mode;
+        activeSource = defaultSource;
+        ensureActiveSource();
     }
 
     const localCellId = session.localPlayerCellId;
@@ -1251,9 +1364,9 @@ async function onChampSelectSession(session) {
         return;
     }
 
-    const sessionPosition = aramModeHandling && currentGameMode === 'ARAM'
-        ? 'ARAM'
-        : normalizePosition(myCell.assignedPosition);
+    let sessionPosition = normalizePosition(myCell.assignedPosition);
+    if (aramModeHandling && currentGameMode === 'ARAM') sessionPosition = 'ARAM';
+    if (isItemMode(mode)) sessionPosition = '';
 
     let champId = 0;
     const allActions = session.actions ? (Array.isArray(session.actions) ? session.actions.flat(3) : []) : [];

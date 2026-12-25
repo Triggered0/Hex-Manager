@@ -711,5 +711,16 @@
   "{{count}} games": "{{count}} maç",
   "OP.GG Emerald+ statistics (global)": "OP.GG Zümrüt+ istatistikleri (global)",
   "U.GG Emerald+ statistics (world)": "U.GG Zümrüt+ istatistikleri (dünya)",
-  "Riot recommended pages (client)": "Riot önerilen sayfaları (istemci)"
+  "Riot recommended pages (client)": "Riot önerilen sayfaları (istemci)",
+  "Crit": "Kritik",
+  "On-hit": "İsabet Etkili",
+  "AP": "AP",
+  "AD": "AD",
+  "Tank": "Tank",
+  "Runes": "Rünler",
+  "Items (counted separately from runes)": "Eşyalar (rünlerden ayrı sayılır)",
+  "Data from patch {{patch}}": "Veri yaması: {{patch}}",
+  "Data from patch {{patch}}, older than the live patch {{live}}": "Veri yaması: {{patch}}, güncel yamadan ({{live}}) eski",
+  "Normal ARAM data, not Mayhem.": "Normal ARAM verisi, Mayhem verisi değil.",
+  "{{source}} has no item data for this champion.": "{{source}} bu şampiyon için eşya verisi sunmuyor."
 }

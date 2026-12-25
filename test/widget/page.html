@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="importmap">{"imports":{"/core/utils.js":"/test/widget/stub.js"}}</script>
+<body>
+<script type="module">
+let results;
+try {
+    ({ results } = await import('/test/widget/scenarios.js'));
+} catch (e) {
+    results = [{ name: 'load', error: String(e.stack || e) }];
+}
+const out = document.createElement('pre');
+out.id = 'out';
+out.textContent = JSON.stringify(results);
+document.body.replaceChildren(out);
+</script>
