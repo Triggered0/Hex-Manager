@@ -12,6 +12,8 @@ const VERSIONS = await fixture('ugg_versions.json');
 const OPGG = 'https://lol-api-champion.op.gg/api/global/champions';
 const UGG = 'https://stats2.u.gg/lol/1.5';
 const VERSIONS_URL = 'https://static.bigbrain.gg/assets/lol/riot_patch_update/prod/ugg/ugg-api-versions.json';
+const ARAMGG = (id) => `https://data.dtodo.cn/api/v1/en/champions/${id}.json`;
+const ARAMGG_BODY = await fixture('aramgg_4.json');
 const SETS_URL = '/lol-item-sets/v1/item-sets/1/sets';
 const ROUTES = {
     [`${OPGG}/ranked/103/MID`]: { body: await fixture('opgg_ranked_103_MID.json') },
@@ -20,7 +22,8 @@ const ROUTES = {
     [`${OPGG}/arena/145`]: { body: await fixture('opgg_arena_145.json') },
     [`${OPGG}/arena/4`]: { body: await fixture('opgg_arena_4.json') },
     [`${UGG}/overview/16_24/normal_aram/103/1.5.0.json`]: { body: await fixture('ugg_aram_103.json') },
-    [VERSIONS_URL]: { body: VERSIONS }
+    [VERSIONS_URL]: { body: VERSIONS },
+    [ARAMGG(4)]: { body: ARAMGG_BODY }
 };
 
 // Network: only the routes of the running scenario answer; every request is recorded.
@@ -309,4 +312,61 @@ await scenario('key-setting', async () => {
     await sleep(300);
     eq(store.aramggKey, '', 'removed key');
     row.remove();
+});
+
+const KEYED = { settings: { aramggKey: 'test-key' } };
+const activeTab = () => document.querySelector('.srw-source-pill.active')?.dataset.src;
+const keyed = () => requests.filter(r => 'Authorization' in r.headers);
+const noKeyShown = () => check(!`${document.body.innerHTML}${JSON.stringify(logs)}`.includes('test-key'), 'key in the DOM or a log');
+
+await scenario('mayhem-key', async () => {
+    await start({ ...MAYHEM, champ: 4, settings: { aramggKey: 'test-key', source: 'ugg' } });
+    eq(tabs(), ['aramgg', 'ugg'], 'source tabs');
+    eq(activeTab(), 'aramgg', 'active tab');
+    eq(names('.srw-item-card'), ['AP', 'On-hit'], 'cards');
+    eq(keyed().map(r => [r.url, r.headers.Authorization]), [[ARAMGG(4), 'Bearer test-key']], 'requests carrying the key');
+    const card = $$('.srw-item-card')[0];
+    eq(card.querySelectorAll('.srw-item-icon').length, 6, 'items');
+    eq(card.querySelector('.srw-item-icon').title, `Luden's Echo (${(188801).toLocaleString()} games)`, 'item title');
+    eq(card.querySelector('.srw-item-stat .srw-wr-badge')?.textContent, '57.6%', 'item win rate');
+    eq(card.querySelectorAll('.srw-build-meta .srw-wr-badge').length, 0, 'combined win rate');
+    eq(notices(), 'Data from patch 16.24', 'notices');
+    noKeyShown();
+    await click('.srw-item-card');
+    const set = ownSet(itemSetWrites()[0]);
+    eq([set.title, set.associatedMaps], ['Hex: Champ4 AP (aramgg)', [12]], 'item set');
+});
+
+for (const [name, route, message] of [
+    ['mayhem-401', { status: 401, body: {} }, 'aramgg rejected the API key. Showing normal ARAM data.'],
+    ['mayhem-429', { status: 429, body: {} }, "aramgg's daily credits or request limit are used up. Showing normal ARAM data."],
+    ['mayhem-network', { fail: true }, 'Could not reach aramgg. Showing normal ARAM data.']
+]) {
+    await scenario(name, async () => {
+        await start({ ...MAYHEM, ...KEYED, overrides: { [ARAMGG(103)]: route } });
+        eq(notices(), `${message} | Normal ARAM data, not Mayhem. | Data from patch 16.24`, 'notices');
+        eq(names('.srw-item-card'), ['AP'], 'fallback card');
+        eq(activeTab(), 'aramgg', 'active tab');
+        noKeyShown();
+    });
+}
+
+const changeChampion = async (champ) => {
+    emit('/lol-champ-select/v1/session', session({ champ }));
+    await sleep(400);
+};
+const requestsFor = (url) => requests.filter(r => r.url === url).length;
+
+await scenario('mayhem-credits', async () => {
+    await start({ ...MAYHEM, ...KEYED, champ: 4, overrides: { [ARAMGG(103)]: { body: ARAMGG_BODY } } });
+    await changeChampion(103);
+    await changeChampion(4);
+    eq(requestsFor(ARAMGG(4)), 1, 'requests for champion 4');
+});
+
+await scenario('mayhem-fallback-not-cached', async () => {
+    await start({ ...MAYHEM, ...KEYED, overrides: { [ARAMGG(103)]: { status: 429, body: {} } } });
+    await changeChampion(4);
+    await changeChampion(103);
+    eq(requestsFor(ARAMGG(103)), 2, 'requests for champion 103');
 });

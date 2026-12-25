@@ -44,3 +44,8 @@
   - `/lol-game-queues/v1/queues` `gameMode` values match `modes.js` for queues 420, 450, 480, 900, 1700, 1750, 1900, 2400, 2450, 3140, 3270 and 3280.
   - The client stores Arena item ids in an item set with `associatedMaps: [30]` and returns them unchanged. Whether the Arena shop shows the set is not checked yet.
   - The worktree's modules import in the client page from `https://plugins/Hex-Manager/.claude/worktrees/{name}/`, so new code can be run live before it is merged. Restore `window.Utils` afterwards.
+- aramgg keyed payload (`parseAramggItemBuilds`), read with champions 4, 103 and 145 on 2026-12-25:
+  - `data.items[]` holds 25 single items with `id`, `isBoots` and `stats.{games, winRate, pickRate}` (rates 0-1); the patch is `meta.gamePatch`. `data.build` has no multi-item cores, and its `summonerSpells` and `skillOrders` are queue 450 (ARAM) data, so don't use them.
+  - A single item counts from 1% of the champion's most played one; at that floor Twisted Fate gets AP and on-hit cards, and no crit card (2 crit items).
+  - Each champion costs 2 of the key's 200 daily credits, so successful answers are cached for the session.
+  - The key is the user's: never log it, render it or commit it, and send it only to `data.dtodo.cn`.

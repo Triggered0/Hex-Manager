@@ -730,5 +730,9 @@
   "Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).": "Mayhem eşya istatistiklerini açar. Ücretsiz anahtar için data.dtodo.cn/developer.html adresinde GitHub ile giriş yapın (günde 200 kredi, şampiyon başına 2).",
   "Paste your key": "Anahtarınızı yapıştırın",
   "Remove Key": "Anahtarı Kaldır",
-  "aramgg key saved.": "aramgg anahtarı kaydedildi."
+  "aramgg key saved.": "aramgg anahtarı kaydedildi.",
+  "aramgg rejected the API key. Showing normal ARAM data.": "aramgg API anahtarını reddetti. Normal ARAM verisi gösteriliyor.",
+  "aramgg's daily credits or request limit are used up. Showing normal ARAM data.": "aramgg günlük kredisi veya istek sınırı doldu. Normal ARAM verisi gösteriliyor.",
+  "Could not reach aramgg. Showing normal ARAM data.": "aramgg'ye ulaşılamadı. Normal ARAM verisi gösteriliyor.",
+  "aramgg Mayhem item statistics": "aramgg Mayhem eşya istatistikleri"
 }

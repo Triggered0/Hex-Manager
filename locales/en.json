@@ -673,5 +673,9 @@
   "Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).": "Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).",
   "Paste your key": "Paste your key",
   "Remove Key": "Remove Key",
-  "aramgg key saved.": "aramgg key saved."
+  "aramgg key saved.": "aramgg key saved.",
+  "aramgg rejected the API key. Showing normal ARAM data.": "aramgg rejected the API key. Showing normal ARAM data.",
+  "aramgg's daily credits or request limit are used up. Showing normal ARAM data.": "aramgg's daily credits or request limit are used up. Showing normal ARAM data.",
+  "Could not reach aramgg. Showing normal ARAM data.": "Could not reach aramgg. Showing normal ARAM data.",
+  "aramgg Mayhem item statistics": "aramgg Mayhem item statistics"
 }

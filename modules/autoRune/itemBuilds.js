@@ -16,6 +16,10 @@ const CORE_SIZE = 3;
 const SINGLE_STYLE_CARDS = 3;
 const LATE_SIZE = 6;
 const BOOTS_SIZE = 3;
+// aramgg: items under this share of the champion's most played item do not count.
+const ARAMGG_MIN_SHARE = 0.01;
+const ARAMGG_CARDS = 4;
+const ARAMGG_CORE_SIZE = 6;
 
 // "Prismatic Item", "Legendary Mage Item" and the like stand for a random reward, not an item.
 export function isRealItem(itemsById, id) {
@@ -114,4 +118,41 @@ export function parseUggItemBuild(overviewJson, { itemsById }) {
         games: Number(games) || null,
         items: { starter, core, boots: [], late: real(items.late).filter(id => !starter.includes(id)) }
     }];
+}
+
+export function aramggUrl(champId) {
+    return `https://data.dtodo.cn/api/v1/en/champions/${champId}.json`;
+}
+
+// aramgg counts single items, not cores: a card lists a playstyle's most played
+// items, each with its own numbers.
+export function parseAramggItemBuilds(json, { itemsById }) {
+    if (!Array.isArray(json?.data?.items)) return [];
+    const rows = json.data.items
+        .filter(row => isRealItem(itemsById, row.id) && row.stats?.games > 0)
+        .sort((a, b) => b.stats.games - a.stats.games);
+    const floor = (rows[0]?.stats.games || 0) * ARAMGG_MIN_SHARE;
+    const boots = rows.filter(row => row.isBoots).slice(0, BOOTS_SIZE).map(row => row.id);
+    const counted = rows.filter(row => !row.isBoots && row.stats.games >= floor);
+
+    return PLAYSTYLES
+        .map(playstyle => ({ playstyle, rows: counted.filter(row => itemPlaystyles(itemsById.get(row.id)).includes(playstyle)) }))
+        .filter(card => card.rows.length >= CORE_SIZE)
+        .sort((a, b) => b.rows[0].stats.games - a.rows[0].stats.games)
+        .slice(0, ARAMGG_CARDS)
+        .map((card, variant) => {
+            const listed = card.rows.slice(0, ARAMGG_CORE_SIZE + LATE_SIZE);
+            const ids = listed.map(row => row.id);
+            return {
+                kind: 'items',
+                source: 'aramgg',
+                variant,
+                playstyle: card.playstyle,
+                winRate: null,
+                pickRate: null,
+                games: null,
+                items: { starter: [], core: ids.slice(0, ARAMGG_CORE_SIZE), boots, late: ids.slice(ARAMGG_CORE_SIZE) },
+                itemStats: Object.fromEntries(listed.map(row => [row.id, { winRate: percent(row.stats.winRate, 1), games: row.stats.games }]))
+            };
+        });
 }

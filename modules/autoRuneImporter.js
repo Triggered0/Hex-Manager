@@ -22,7 +22,7 @@ import {
     uggMainPosition,
     uggPatches
 } from './autoRune/sources.js';
-import { parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
+import { aramggUrl, parseAramggItemBuilds, parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
 import { isItemMode, isOlderPatch, modeHasRunes, modeMapId, modeSources, resolveMode } from './autoRune/modes.js';
 
 const MODULE_KEY = 'autoRuneImporter';
@@ -125,13 +125,16 @@ export const ALL_SOURCES = [
     }
 ];
 
+// Mayhem only, and only with the user's key, so it stays out of ALL_SOURCES and the source settings.
+const ARAMGG_SOURCE = { id: 'aramgg', name: 'aramgg', domain: 'data.dtodo.cn', desc: 'aramgg Mayhem item statistics' };
+
 function getSource(id) {
-    return ALL_SOURCES.find(s => s.id === id);
+    return id === ARAMGG_SOURCE.id ? ARAMGG_SOURCE : ALL_SOURCES.find(s => s.id === id);
 }
 
 // Source tabs for the current mode; the active one is always among them.
 function visibleSourceIds() {
-    return modeSources(currentMode || 'ranked', { enabledSources });
+    return modeSources(currentMode || 'ranked', { enabledSources, hasAramggKey: Boolean(aramggKey) });
 }
 
 function ensureActiveSource() {
@@ -226,9 +229,13 @@ let itemsById = new Map();
 let uggPatchList = null;
 let opggChampionList = null;
 
-async function fetchJson(url) {
-    const resp = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+async function fetchJson(url, headers) {
+    const resp = await fetch(url, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        // A request carrying the user's key must not follow a redirect to another host.
+        ...(headers && { headers, redirect: 'error' })
+    });
+    if (!resp.ok) throw Object.assign(new Error(`HTTP ${resp.status} for ${url}`), { status: resp.status });
     return resp.json();
 }
 
@@ -394,6 +401,30 @@ async function loadUggMayhemBuilds(champId) {
     return { builds: [], patch: null, notices: [] };
 }
 
+const ARAMGG_ERRORS = {
+    401: 'aramgg rejected the API key. Showing normal ARAM data.',
+    429: "aramgg's daily credits or request limit are used up. Showing normal ARAM data."
+};
+
+// Mayhem with the user's key. A failed request shows the labelled ARAM card instead, uncached.
+async function loadAramggBuilds(champId) {
+    const items = await ensureItemData();
+    let json;
+    try {
+        json = await fetchJson(aramggUrl(champId), { Authorization: `Bearer ${aramggKey}` });
+    } catch (e) {
+        // The status only: a fetch error text can quote the request headers.
+        Utils.Debug.warn(`[AutoRune] aramgg request failed (${e.status || 'network'})`);
+        const fallback = await loadUggMayhemBuilds(champId);
+        const message = t(ARAMGG_ERRORS[e.status] || 'Could not reach aramgg. Showing normal ARAM data.');
+        return { ...fallback, notices: [message, ...fallback.notices], keep: false };
+    }
+    const builds = parseAramggItemBuilds(json, { itemsById: items }).map(raw => decorateItemBuild(raw, champId, 'mayhem'));
+    const patch = json?.meta?.gamePatch || null;
+    // An answer costs credits, so it is kept even when it holds no playstyle.
+    return { builds, patch, notices: patch ? [await patchNotice(patch)] : [], keep: true };
+}
+
 function buildsCacheKey(mode, champId, position, source) {
     return `${mode}_${champId}_${position || 'ANY'}_${source}`;
 }
@@ -407,13 +438,13 @@ async function loadBuilds(mode, champId, position, source) {
     if (mode === 'urf' || mode === 'arena') {
         result = await loadOpggModeBuilds(mode, champId);
     } else if (mode === 'mayhem') {
-        result = await loadUggMayhemBuilds(champId);
+        result = source === 'aramgg' ? await loadAramggBuilds(champId) : await loadUggMayhemBuilds(champId);
     } else {
         const fetcher = SOURCE_FETCHERS[source];
         const raws = fetcher ? await fetcher(champId, position) : [];
         result = { builds: raws.map(raw => decorateBuild(raw, champId)), patch: null, notices: [] };
     }
-    if (result.builds.length) buildsCache.set(key, result);
+    if (result.keep ?? result.builds.length > 0) buildsCache.set(key, result);
     return result;
 }
 
@@ -870,6 +901,19 @@ function createWidgetStyles() {
         background: #010a13;
         object-fit: cover;
     }
+    .srw-item-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 5px;
+    }
+    .srw-item-stat {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        font-size: 10px;
+    }
     .srw-notice {
         font-size: 11px;
         line-height: 1.4;
@@ -1092,30 +1136,39 @@ function itemCardHtml(b) {
     const isApplied = appliedIds[b.kind] === b.id;
     const icons = b.items.core.map((id) => {
         const item = itemsById.get(id);
-        return `<img class="srw-item-icon" src="${escapeHtml(item?.iconPath)}" title="${escapeHtml(item?.name)}">`;
+        const stat = b.itemStats?.[id];
+        const title = stat ? `${item?.name} (${t('{{count}} games', { count: stat.games.toLocaleString() })})` : item?.name;
+        const img = `<img class="srw-item-icon" src="${escapeHtml(item?.iconPath)}" title="${escapeHtml(title)}">`;
+        return stat ? `<span class="srw-item-stat">${img}<span class="srw-wr-badge">${stat.winRate?.toFixed(1)}%</span></span>` : img;
     }).join('');
+
+    // Per-item numbers need a row under the name; a core has one set of numbers for the card.
+    const name = `<div class="srw-build-name">${escapeHtml(b.name)}</div>`;
+    const body = b.itemStats
+        ? `<div class="srw-build-info">${name}<div class="srw-item-row">${icons}</div></div>`
+        : `<div class="srw-build-icons">${icons}</div>
+        <div class="srw-build-info">${name}<div class="srw-build-meta">${buildStatsHtml(b)}</div></div>`;
 
     return `
     <div class="srw-build-card srw-item-card ${isApplied ? 'applied' : ''}" data-build-id="${escapeHtml(b.id)}">
-        <div class="srw-build-icons">${icons}</div>
-        <div class="srw-build-info">
-            <div class="srw-build-name">${escapeHtml(b.name)}</div>
-            <div class="srw-build-meta">${buildStatsHtml(b)}</div>
-        </div>
+        ${body}
         <div class="srw-build-actions">
             <button class="srw-apply-btn">${isApplied ? t('✓ Active') : t('Apply')}</button>
         </div>
     </div>`;
 }
 
+function noticesHtml() {
+    return currentNotices.map(n => `<div class="srw-notice">${escapeHtml(n)}</div>`).join('');
+}
+
 // Runes first, then items; titles only when both are listed.
 function buildListHtml(builds) {
-    const noticesHtml = currentNotices.map(n => `<div class="srw-notice">${escapeHtml(n)}</div>`).join('');
     const runes = builds.filter(b => b.kind !== 'items').map(runeCardHtml);
     const items = builds.filter(b => b.kind === 'items').map(itemCardHtml);
     const title = (text) => (runes.length && items.length ? `<div class="srw-section-title">${escapeHtml(text)}</div>` : '');
     return [
-        noticesHtml,
+        noticesHtml(),
         title(t('Runes')), ...runes,
         title(t('Items (counted separately from runes)')), ...items
     ].join('');
@@ -1182,7 +1235,7 @@ function renderWidget(champId, position, builds, failed = false) {
         let message = t('{{source}} has no build for this champion and role.', { source });
         if (isItemMode(currentMode)) message = t('{{source}} has no item data for this champion.', { source });
         if (failed) message = t('Could not reach {{source}}. Try another source.', { source });
-        buildsHtml = `<div style="text-align:center;padding:24px;color:#8a9aaa;font-size:12px;">${escapeHtml(message)}</div>`;
+        buildsHtml = `${noticesHtml()}<div style="text-align:center;padding:24px;color:#8a9aaa;font-size:12px;">${escapeHtml(message)}</div>`;
     } else {
         buildsHtml = buildListHtml(builds);
     }
@@ -1384,7 +1437,7 @@ async function onChampSelectSession(session) {
     if (mode !== currentMode) {
         // A tab that only the previous mode forced must not stick.
         currentMode = mode;
-        activeSource = defaultSource;
+        activeSource = isItemMode(mode) ? visibleSourceIds()[0] : defaultSource;
         ensureActiveSource();
     }
 
