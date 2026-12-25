@@ -41,7 +41,7 @@ let autoCollapseOnApply = false;
 let playApplySound = true;
 let junglerSmiteHandling = true;
 let aramModeHandling = true;
-let savedPosition = null; // { x, y }
+let savedPosition = null; // { h: 'left'|'right', v: 'top'|'bottom', x, y }: px gaps to those two window edges
 
 let sessionUnsub = null;
 let gameflowUnsub = null;
@@ -490,9 +490,7 @@ export async function applyBuild(build, silent = false) {
 
     if (autoCollapseOnApply && widgetElement) {
         setTimeout(() => {
-            isWidgetCollapsed = true;
-            Utils.Store.set(MODULE_KEY, 'widgetCollapsed', true);
-            widgetElement?.classList.add('collapsed');
+            setCollapsed(true);
         }, 1200);
     }
 
@@ -535,7 +533,6 @@ function createWidgetStyles() {
         color: #a09b8c;
         overflow: hidden;
         transition: width 0.2s ease, transform 0.2s ease;
-        transform-origin: bottom right;
         pointer-events: auto;
         user-select: none;
     }
@@ -858,17 +855,38 @@ function applyWidgetAppearance(el) {
     el.style.transform = `scale(${widgetScale})`;
     el.style.setProperty('--srw-opacity', widgetOpacity);
 
-    if (savedPosition && typeof savedPosition.x === 'number' && typeof savedPosition.y === 'number') {
-        el.style.left = `${savedPosition.x}px`;
-        el.style.top = `${savedPosition.y}px`;
-        el.style.right = 'auto';
-        el.style.bottom = 'auto';
-    } else {
-        el.style.left = 'auto';
-        el.style.top = 'auto';
-        el.style.right = '25px';
-        el.style.bottom = '75px';
-    }
+    // Positions stored before edges were tracked are { x, y } from the top left.
+    const { h = 'left', v = 'top', x, y } = savedPosition || { h: 'right', v: 'bottom', x: 25, y: 75 };
+    // Expanding can need more height than the gap leaves; the stored gap stays, so collapsing returns to it.
+    const maxY = window.innerHeight - el.offsetHeight * widgetScale - 10;
+    el.style.transformOrigin = `${v} ${h}`;
+    Object.assign(el.style, { left: 'auto', right: 'auto', top: 'auto', bottom: 'auto' });
+    el.style[h] = `${x}px`;
+    el.style[v] = `${Math.max(10, Math.min(y, maxY))}px`;
+}
+
+// Anchors to the nearest edges, so the widget stays in its corner when its size changes.
+function savePosition(el) {
+    const rect = el.getBoundingClientRect();
+    const h = rect.left + rect.right > window.innerWidth ? 'right' : 'left';
+    const v = rect.top + rect.bottom > window.innerHeight ? 'bottom' : 'top';
+    savedPosition = {
+        h,
+        v,
+        x: Math.round(h === 'right' ? window.innerWidth - rect.right : rect.left),
+        y: Math.round(v === 'bottom' ? window.innerHeight - rect.bottom : rect.top)
+    };
+    Utils.Store.set(MODULE_KEY, 'savedPosition', savedPosition);
+    applyWidgetAppearance(el);
+}
+
+function setCollapsed(collapsed) {
+    isWidgetCollapsed = collapsed;
+    Utils.Store.set(MODULE_KEY, 'widgetCollapsed', collapsed);
+    if (!widgetElement) return;
+    if (savedPosition && !savedPosition.h) savePosition(widgetElement);
+    widgetElement.classList.toggle('collapsed', collapsed);
+    applyWidgetAppearance(widgetElement);
 }
 
 function escapeHtml(value) {
@@ -902,7 +920,6 @@ function renderWidget(champId, position, builds, failed = false) {
         widgetElement.id = 'snooze-rune-widget';
         if (isWidgetCollapsed) widgetElement.classList.add('collapsed');
         document.body.appendChild(widgetElement);
-        applyWidgetAppearance(widgetElement);
         setupDraggable(widgetElement);
     }
     const activeSourceInfo = ALL_SOURCES.find(s => s.id === activeSource);
@@ -1022,6 +1039,7 @@ function renderWidget(champId, position, builds, failed = false) {
             </label>
         </div>
     `;
+    applyWidgetAppearance(widgetElement);
 
     // Controls
     const collapseBtn = widgetElement.querySelector('.srw-collapse-btn');
@@ -1038,9 +1056,7 @@ function renderWidget(champId, position, builds, failed = false) {
 
     const toggleCollapse = (e) => {
         e.stopPropagation();
-        isWidgetCollapsed = !isWidgetCollapsed;
-        Utils.Store.set(MODULE_KEY, 'widgetCollapsed', isWidgetCollapsed);
-        widgetElement.classList.toggle('collapsed', isWidgetCollapsed);
+        setCollapsed(!isWidgetCollapsed);
     };
 
     collapseBtn?.addEventListener('click', toggleCollapse);
@@ -1107,20 +1123,19 @@ function setupDraggable(el) {
             if (!isDragging) return;
             const dx = moveEvent.clientX - startX;
             const dy = moveEvent.clientY - startY;
-            const newX = Math.max(10, Math.min(window.innerWidth - el.offsetWidth - 10, initialX + dx));
-            const newY = Math.max(10, Math.min(window.innerHeight - el.offsetHeight - 10, initialY + dy));
-            el.style.left = `${newX}px`;
-            el.style.top = `${newY}px`;
-            el.style.right = 'auto';
-            el.style.bottom = 'auto';
+            savedPosition = {
+                h: 'left',
+                v: 'top',
+                x: Math.max(10, Math.min(window.innerWidth - rect.width - 10, initialX + dx)),
+                y: Math.max(10, Math.min(window.innerHeight - rect.height - 10, initialY + dy))
+            };
+            applyWidgetAppearance(el);
         };
 
         const onMouseUp = () => {
             if (isDragging) {
                 isDragging = false;
-                const rect = el.getBoundingClientRect();
-                savedPosition = { x: Math.round(rect.left), y: Math.round(rect.top) };
-                Utils.Store.set(MODULE_KEY, 'savedPosition', savedPosition);
+                savePosition(el);
             }
             document.removeEventListener('mousemove', onMouseMove);
             document.removeEventListener('mouseup', onMouseUp);
