@@ -1,6 +1,7 @@
 # Hex-Manager agent notes
 
 - `Utils.LCU.get/put/post` throw on non-2xx and return `null` for an empty 2xx body (`core/utils.js` `requestLCU`): treat "no throw" as success, never `if (res)`.
+- While a game runs, the client's `navigation.setActive` does nothing, so programmatic navigation (the own-avatar profile click) is dead; nav bar tabs and the profile overlay (`rcp-fe-lol-profiles` `showOverlay`) still work (checked in a live game, 2026-12-25).
 - Auto Rune data sources (`modules/autoRune/sources.js`) were measured on 2026-12-15:
   - OP.GG (`lol-api-champion.op.gg`) and U.GG (`stats2.u.gg`) return real JSON with CORS `*`.
   - LoLalytics returned an empty body, Mobalytics returned 403, and Blitz's `league-client-builds.blitz.gg` does not resolve. Don't re-add them, and don't add sources that relabel another source's data.

@@ -32,9 +32,23 @@ const BYPASS_CSS = `
 
 let _currentPhase = null;
 let _phaseUnsub = null;
+let _profiles = null;
+
+// The client ignores its own page navigation while a game is running, so the
+// avatar click does nothing. The profile overlay is not affected by that.
+async function onAvatarClick(e) {
+    if (!e.target.closest?.('.lol-social-identity .summoner-level-icon, .lol-social-identity .icon-ring')) return;
+    try {
+        const { puuid } = await Utils.LCU.get('/lol-summoner/v1/current-summoner');
+        _profiles.showOverlay({ puuid });
+    } catch (err) {
+        Utils.Debug.log('[UseClientInGame]', 'Profile open failed:', err);
+    }
+}
 
 function injectBypass() {
     if (document.getElementById(STYLE_ID)) return;
+    document.addEventListener('click', onAvatarClick, true);
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = BYPASS_CSS;
@@ -46,6 +60,7 @@ function removeBypass() {
     const style = document.getElementById(STYLE_ID);
     if (!style) return;
     style.remove();
+    document.removeEventListener('click', onAvatarClick, true);
     Utils.Debug.log('[UseClientInGame]', 'Bypass CSS removed.');
 }
 
@@ -62,6 +77,10 @@ function applyPhase(phase) {
 }
 
 export function init(context) {
+    context.rcp.postInit('rcp-fe-lol-profiles', (api) => {
+        _profiles = api;
+    });
+
     Utils.Settings.inject(context, {
         name: 'use-client-in-game-settings',
         titleKey: 'snooze_use-client-in-game',
