@@ -1548,9 +1548,10 @@ function saveAramggKey(key) {
     for (const cacheKey of [...buildsCache.keys()]) {
         if (cacheKey.startsWith('mayhem_')) buildsCache.delete(cacheKey);
     }
-    if (widgetElement && currentMode === 'mayhem') {
+    // The mode outlives a game, so the next Mayhem champ select would keep the old tab.
+    if (currentMode === 'mayhem') {
         activeSource = visibleSourceIds()[0];
-        refreshBuilds();
+        if (widgetElement) refreshBuilds();
     }
 }
 

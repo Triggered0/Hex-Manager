@@ -370,3 +370,21 @@ await scenario('mayhem-fallback-not-cached', async () => {
     await changeChampion(103);
     eq(requestsFor(ARAMGG(103)), 2, 'requests for champion 103');
 });
+
+await scenario('key-added-between-mayhem-games', async () => {
+    // renderSettings runs init(), which reloads the settings, so it comes before the Mayhem games.
+    const row = renderSettings(await start({ champ: 103, position: 'middle', overrides: { [ARAMGG(103)]: { body: ARAMGG_BODY } } }));
+    const phase = async (value) => { emit('/lol-gameflow/v1/gameflow-phase', value); await sleep(400); };
+    const mayhemGame = async () => { setGame(MAYHEM); await phase('ChampSelect'); };
+
+    await mayhemGame();
+    eq(activeTab(), 'ugg', 'tab without a key');
+    await phase('Lobby');
+    const input = row.querySelector('#srw-aramgg-key');
+    input.value = 'test-key';
+    input.dispatchEvent(new Event('change'));
+    await mayhemGame();
+    eq(activeTab(), 'aramgg', 'tab with the key');
+    eq(keyed().length, 1, 'aramgg requests');
+    row.remove();
+});
