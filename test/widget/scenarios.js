@@ -12,9 +12,7 @@ const VERSIONS = await fixture('ugg_versions.json');
 const OPGG = 'https://lol-api-champion.op.gg/api/global/champions';
 const UGG = 'https://stats2.u.gg/lol/1.5';
 const VERSIONS_URL = 'https://static.bigbrain.gg/assets/lol/riot_patch_update/prod/ugg/ugg-api-versions.json';
-const ARAMGG = (id) => `https://data.dtodo.cn/api/v1/en/champions/${id}.json`;
-const ARAMGG_BODY = await fixture('aramgg_4.json');
-const ARAMGG_CONFIG = 'https://data.dtodo.cn/api/v1/en/config.json';
+const TENCENT = (id) => `https://mlol.qt.qq.com/go/battle_info/odp_proxy/fuwen_hero_rank?championid=${id}`;
 const SETS_URL = '/lol-item-sets/v1/item-sets/1/sets';
 const ROUTES = {
     [`${OPGG}/ranked/103/MID`]: { body: await fixture('opgg_ranked_103_MID.json') },
@@ -24,16 +22,16 @@ const ROUTES = {
     [`${OPGG}/arena/4`]: { body: await fixture('opgg_arena_4.json') },
     [`${UGG}/overview/16_24/normal_aram/103/1.5.0.json`]: { body: await fixture('ugg_aram_103.json') },
     [VERSIONS_URL]: { body: VERSIONS },
-    [ARAMGG_CONFIG]: { body: { dataVersion: '16.24.5' } },
-    [ARAMGG(4)]: { body: ARAMGG_BODY },
+    [TENCENT(4)]: { body: await fixture('tencent_4.json') },
+    [TENCENT(103)]: { body: await fixture('tencent_103.json') },
     [`${OPGG}/aram/4/NONE`]: { body: await fixture('opgg_aram_4.json') }
 };
 
 // Network: only the routes of the running scenario answer; every request is recorded.
 let requests = [];
 let routes = {};
-window.fetch = async (url, options = {}) => {
-    requests.push({ url: String(url), headers: { ...options.headers } });
+window.fetch = async (url) => {
+    requests.push({ url: String(url) });
     const route = routes[url];
     if (!route) return new Response('{}', { status: 404 });
     if (route.delay) await sleep(route.delay);
@@ -142,13 +140,6 @@ await scenario('urf-no-data', async () => {
     eq($$('.srw-build-card').length, 0, 'cards');
     check(document.querySelector('.srw-body')?.textContent.includes('OP.GG has no item data for this champion.'), 'no-data text missing');
     eq(requests.filter(r => r.url.includes('/ranked/')).length, 0, 'ranked requests');
-});
-
-await scenario('mayhem-no-key', async () => {
-    await start(MAYHEM);
-    eq(names('.srw-item-card'), ['AP'], 'item cards');
-    eq(tabs(), ['ugg'], 'source tabs');
-    eq(notices(), 'Normal ARAM data, not Mayhem. | Data from patch 16.24', 'notices');
 });
 
 await scenario('hidden-modes', async () => {
@@ -300,59 +291,27 @@ function renderSettings(m) {
     return row;
 }
 
-await scenario('key-setting', async () => {
-    const row = renderSettings(await start(ARENA));
-    const input = row.querySelector('#srw-aramgg-key');
-    check(input, 'no key input');
-    eq([input.type, input.autocomplete], ['password', 'off'], 'input attributes');
-    input.value = '  test-key ';
-    input.dispatchEvent(new Event('change'));
-    await sleep(300);
-    eq(store.aramggKey, 'test-key', 'stored key');
-    eq(input.value, '', 'input value');
-    check(!row.outerHTML.includes('test-key'), 'key in the settings DOM');
-    check(!JSON.stringify(logs).includes('test-key'), 'key in a log or toast');
-    eq(toasts('toast'), ['aramgg key saved.'], 'toast');
-    row.querySelector('#srw-aramgg-remove').click();
-    await sleep(300);
-    eq(store.aramggKey, '', 'removed key');
-    row.remove();
-});
-
-const KEYED = { settings: { aramggKey: 'test-key' } };
 const activeTab = () => document.querySelector('.srw-source-pill.active')?.dataset.src;
-const keyed = () => requests.filter(r => 'Authorization' in r.headers);
-const noKeyShown = () => check(!`${document.body.innerHTML}${JSON.stringify(logs)}`.includes('test-key'), 'key in the DOM or a log');
+const DATED = 'Chinese server data from 2026-12-24';
 
-await scenario('mayhem-key', async () => {
-    await start({ ...MAYHEM, champ: 4, settings: { aramggKey: 'test-key', source: 'ugg' } });
-    eq(tabs(), ['aramgg', 'ugg'], 'source tabs');
-    eq(activeTab(), 'aramgg', 'active tab');
-    eq(names('.srw-item-card'), ['AP', 'On-hit', 'Crit ARAM'], 'cards');
-    eq(keyed().map(r => [r.url, r.headers.Authorization]), [[ARAMGG(4), 'Bearer test-key']], 'requests carrying the key');
-    const card = $$('.srw-item-card')[0];
-    eq(card.querySelectorAll('.srw-item-icon').length, 6, 'items');
-    eq(card.querySelector('.srw-item-icon').title, `Luden's Echo (${(188801).toLocaleString()} games)`, 'item title');
-    eq(card.querySelector('.srw-item-stat .srw-wr-badge')?.textContent, '57.6%', 'item win rate');
-    eq(card.querySelectorAll('.srw-build-meta .srw-wr-badge').length, 0, 'combined win rate');
-    eq(notices(), 'Playstyles marked ARAM use normal ARAM data. | Data from patch 16.24', 'notices');
-    noKeyShown();
+await scenario('mayhem', async () => {
+    await start({ ...MAYHEM, settings: { source: 'ugg' } });
+    eq(tabs(), ['tencent', 'ugg'], 'source tabs');
+    eq(activeTab(), 'tencent', 'active tab');
+    eq(names('.srw-item-card'), ['AP', 'AP', 'AP'], 'cards');
+    eq($$('.srw-item-card')[0].querySelector('.srw-build-meta .srw-wr-badge')?.textContent, '52.9% WR', 'win rate');
+    eq(notices(), DATED, 'notices');
     await click('.srw-item-card');
     const set = ownSet(itemSetWrites()[0]);
-    eq([set.title, set.associatedMaps], ['Hex: Champ4 AP (aramgg)', [12]], 'item set');
+    eq([set.title, set.associatedMaps], ['Hex: Champ103 AP (Tencent)', [12]], 'item set');
 });
 
-for (const [name, route, message] of [
-    ['mayhem-401', { status: 401, body: {} }, 'aramgg rejected the API key. Showing normal ARAM data.'],
-    ['mayhem-429', { status: 429, body: {} }, "aramgg's daily credits or request limit are used up. Showing normal ARAM data."],
-    ['mayhem-network', { fail: true }, 'Could not reach aramgg. Showing normal ARAM data.']
-]) {
+for (const [name, route] of [['mayhem-network', { fail: true }], ['mayhem-http-error', { status: 500, body: {} }]]) {
     await scenario(name, async () => {
-        await start({ ...MAYHEM, ...KEYED, overrides: { [ARAMGG(103)]: route } });
-        eq(notices(), `${message} | Normal ARAM data, not Mayhem. | Data from patch 16.24`, 'notices');
+        await start({ ...MAYHEM, overrides: { [TENCENT(103)]: route } });
+        eq(notices(), 'Could not reach Tencent. Showing normal ARAM data. | Normal ARAM data, not Mayhem. | Data from patch 16.24', 'notices');
         eq(names('.srw-item-card'), ['AP'], 'fallback card');
-        eq(activeTab(), 'aramgg', 'active tab');
-        noKeyShown();
+        eq(activeTab(), 'tencent', 'active tab');
     });
 }
 
@@ -362,36 +321,18 @@ const changeChampion = async (champ) => {
 };
 const requestsFor = (url) => requests.filter(r => r.url === url).length;
 
-await scenario('mayhem-credits', async () => {
-    await start({ ...MAYHEM, ...KEYED, champ: 4, overrides: { [ARAMGG(103)]: { body: ARAMGG_BODY } } });
+await scenario('mayhem-cached-per-champion', async () => {
+    await start({ ...MAYHEM, champ: 4 });
     await changeChampion(103);
     await changeChampion(4);
-    eq(requestsFor(ARAMGG(4)), 1, 'requests for champion 4');
+    eq(requestsFor(TENCENT(4)), 1, 'requests for champion 4');
 });
 
 await scenario('mayhem-fallback-not-cached', async () => {
-    await start({ ...MAYHEM, ...KEYED, overrides: { [ARAMGG(103)]: { status: 429, body: {} } } });
+    await start({ ...MAYHEM, overrides: { [TENCENT(103)]: { fail: true } } });
     await changeChampion(4);
     await changeChampion(103);
-    eq(requestsFor(ARAMGG(103)), 2, 'requests for champion 103');
-});
-
-await scenario('key-added-between-mayhem-games', async () => {
-    // renderSettings runs init(), which reloads the settings, so it comes before the Mayhem games.
-    const row = renderSettings(await start({ champ: 103, position: 'middle', overrides: { [ARAMGG(103)]: { body: ARAMGG_BODY } } }));
-    const phase = async (value) => { emit('/lol-gameflow/v1/gameflow-phase', value); await sleep(400); };
-    const mayhemGame = async () => { setGame(MAYHEM); await phase('ChampSelect'); };
-
-    await mayhemGame();
-    eq(activeTab(), 'ugg', 'tab without a key');
-    await phase('Lobby');
-    const input = row.querySelector('#srw-aramgg-key');
-    input.value = 'test-key';
-    input.dispatchEvent(new Event('change'));
-    await mayhemGame();
-    eq(activeTab(), 'aramgg', 'tab with the key');
-    eq(keyed().length, 1, 'aramgg requests');
-    row.remove();
+    eq(requestsFor(TENCENT(103)), 2, 'requests for champion 103');
 });
 
 await scenario('repeated-names', async () => {
@@ -409,18 +350,20 @@ await scenario('replace-previous-champion', async () => {
 });
 
 await scenario('mayhem-aram-fill', async () => {
-    await start({ ...MAYHEM, ...KEYED, champ: 4 });
-    await click('.srw-item-card', 2);
-    eq(managed(itemSetWrites()[0]).map(s => s.title),
-        ['Hex: Champ4 Crit ARAM (OP.GG)', 'Hex: Champ4 AP (aramgg)', 'Hex: Champ4 On-hit (aramgg)'], 'titles');
-    eq(block(ownSet(itemSetWrites()[0]), 'Core Build'), ['3094', '3031', '3085', '3032', '3036'], 'crit core');
-    eq(block(ownSet(itemSetWrites()[0]), 'Boots'), ['3020', '3008', '3009'], 'the Mayhem boots');
+    await start({ ...MAYHEM, champ: 4 });
+    eq(names('.srw-item-card'), ['AP', 'AP', 'AP', 'Crit ARAM'], 'cards');
+    eq(notices(), `Playstyles marked ARAM use normal ARAM data. | ${DATED}`, 'notices');
+    await click('.srw-item-card', 3);
+    const [crit] = managed(itemSetWrites()[0]);
+    eq(crit.title, 'Hex: Champ4 Crit ARAM (OP.GG)', 'title');
+    eq(block(crit, 'Core Build'), ['3094', '3031', '3085', '3032', '3036'], 'crit core');
+    eq(block(crit, 'Boots'), ['3020', '3008', '3009'], 'the Mayhem boots');
 });
 
 await scenario('mayhem-fill-fails', async () => {
-    await start({ ...MAYHEM, ...KEYED, champ: 4, overrides: { [`${OPGG}/aram/4/NONE`]: { fail: true } } });
-    eq(names('.srw-item-card'), ['AP', 'On-hit'], 'cards');
-    eq(notices(), 'Data from patch 16.24', 'notices');
+    await start({ ...MAYHEM, champ: 4, overrides: { [`${OPGG}/aram/4/NONE`]: { fail: true } } });
+    eq(names('.srw-item-card'), ['AP', 'AP', 'AP'], 'cards');
+    eq(notices(), DATED, 'notices');
 });
 
 const ARENA_URL = `${OPGG}/arena/145`;
@@ -467,21 +410,20 @@ await scenario('cache-version-check-fails', async () => {
     eq($$('.srw-item-card').length, 2, 'cards');
 });
 
-await scenario('cache-aramgg', async () => {
+await scenario('cache-mayhem', async () => {
     const game = { ...MAYHEM, champ: 4 };
-    await start({ ...game, ...KEYED });
-    check(!JSON.stringify(store.buildCache).includes('test-key'), 'key in the build cache');
-    await restart(game, each(e => { e.savedAt -= hours(48); }));
-    eq(requestsFor(ARAMGG(4)), 0, 'requests with the same data version');
-    eq(names('.srw-item-card'), ['AP', 'On-hit', 'Crit ARAM'], 'cards');
-    await restart(game, each(e => { e.stamp = '16.24.4'; }));
-    eq(requestsFor(ARAMGG(4)), 1, 'requests after a new data version');
+    await start(game);
+    await restart(game);
+    eq(requestsFor(TENCENT(4)), 0, 'requests after the restart');
+    eq(notices(), `Playstyles marked ARAM use normal ARAM data. | ${DATED}`, 'notices');
+    await restart(game, each(e => { e.savedAt -= hours(25); }));
+    eq(requestsFor(TENCENT(4)), 1, 'requests after a day');
 });
 
 await scenario('cache-skips-failures', async () => {
-    await start({ ...MAYHEM, ...KEYED, champ: 4, overrides: { [`${OPGG}/aram/4/NONE`]: { fail: true } } });
+    await start({ ...MAYHEM, champ: 4, overrides: { [`${OPGG}/aram/4/NONE`]: { fail: true } } });
     eq(cached().length, 0, 'entries after a failed fill');
-    await start({ ...MAYHEM, ...KEYED, overrides: { [ARAMGG(103)]: { status: 429, body: {} } } });
+    await start({ ...MAYHEM, overrides: { [TENCENT(103)]: { fail: true } } });
     eq(cached().length, 0, 'entries after a failed request');
 });
 
@@ -491,23 +433,6 @@ await scenario('cache-limit', async () => {
     const keys = Object.keys(store.buildCache);
     eq(keys.length, 150, 'entries');
     check(!keys.includes('old_0') && keys.includes('old_1'), 'the oldest entry is dropped');
-});
-
-await scenario('key-page-link', async () => {
-    const row = renderSettings(await start(ARENA));
-    const link = row.querySelector('a.srw-key-link');
-    check(link, 'no link');
-    const opened = [];
-    const keep = window.open;
-    window.open = (...args) => { opened.push(args); return null; };
-    try {
-        // false: the client page itself must not navigate.
-        eq(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })), false, 'default prevented');
-    } finally {
-        window.open = keep;
-        row.remove();
-    }
-    eq(opened, [['https://data.dtodo.cn/developer.html', '_blank']], 'opened');
 });
 
 await scenario('riot-source-gone', async () => {
@@ -520,14 +445,4 @@ await scenario('no-champion-icon', async () => {
     await start({ champ: 0, position: 'middle' });
     // The client's own "no champion" icon; profile icons are .jpg, so a .png path there is a broken image.
     eq($$('.srw-champ-icon').map(el => el.getAttribute('src')), ['/lol-game-data/assets/v1/champion-icons/-1.png'], 'icon');
-});
-
-await scenario('aramgg-version-once', async () => {
-    const game = { ...MAYHEM, champ: 103 };
-    await start({ ...game, ...KEYED, overrides: { [ARAMGG(103)]: { body: ARAMGG_BODY }, [ARAMGG(4)]: { body: ARAMGG_BODY } } });
-    setGame({ ...game, champ: 4 });
-    emit('/lol-champ-select/v1/session', lcu['/lol-champ-select/v1/session']);
-    await sleep(600);
-    eq([requestsFor(ARAMGG(103)), requestsFor(ARAMGG(4))], [1, 1], 'champion requests');
-    eq(requestsFor(ARAMGG_CONFIG), 1, 'version checks');
 });

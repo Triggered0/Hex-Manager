@@ -57,39 +57,53 @@ export function parseOpggItemBuilds(json, { itemsById }) {
     if (!Array.isArray(data?.core_items)) return [];
     const real = (entry) => idList(entry).filter(id => isRealItem(itemsById, id));
 
+    return coreCards(data.core_items.map(entry => ({
+        ids: idList(entry),
+        play: entry.play,
+        winRate: percent(entry.win, entry.play),
+        pickRate: typeof entry.pick_rate === 'number' ? Math.round(entry.pick_rate * 1000) / 10 : null,
+        games: Number(entry.play) || null
+    })).sort((a, b) => b.play - a.play), {
+        itemsById,
+        source: 'opgg',
+        boots: (data.boots || []).map(entry => real(entry)[0]),
+        starter: real(data.starter_items?.[0]),
+        lateIds: (data.last_items || []).flatMap(real)
+    });
+}
+
+// One card per playstyle from whole cores, most played first. cores:
+// { ids, winRate, pickRate, games }; lateIds is what the late block is picked from.
+function coreCards(cores, { itemsById, source, boots, starter, lateIds }) {
     // Keyed by the sorted items, so the most played order of a core stands for all of them.
-    const cores = new Map();
-    for (const entry of data.core_items.slice().sort((a, b) => b.play - a.play)) {
-        const ids = real(entry);
+    const unique = new Map();
+    for (const core of cores) {
+        const ids = core.ids.filter(id => isRealItem(itemsById, id));
         if (ids.length < CORE_SIZE) continue;
         const key = ids.slice().sort((a, b) => a - b).join(',');
-        if (cores.has(key)) continue;
+        if (unique.has(key)) continue;
         const playstyle = classifyCore(itemsById, ids);
-        if (playstyle) cores.set(key, { entry, ids, playstyle });
+        if (playstyle) unique.set(key, { ...core, ids, playstyle });
     }
 
-    const all = [...cores.values()];
+    const all = [...unique.values()];
     const perStyle = all.filter((core, i) => all.findIndex(c => c.playstyle === core.playstyle) === i);
     const picked = perStyle.length === 1 ? all.slice(0, SINGLE_STYLE_CARDS) : perStyle;
 
-    const boots = (data.boots || []).map(entry => real(entry)[0]).filter(Boolean).slice(0, BOOTS_SIZE);
-    const starter = real(data.starter_items?.[0]);
-    const lastIds = (data.last_items || []).flatMap(real);
-
-    return picked.map(({ entry, ids, playstyle }, variant) => {
-        const late = [...new Set(lastIds)].filter(id => {
+    return picked.map(({ ids, playstyle, winRate, pickRate, games }, variant) => {
+        const late = [...new Set(lateIds)].filter(id => {
             const item = itemsById.get(id);
             return !ids.includes(id) && !item.categories.includes('Boots') && itemPlaystyles(item).includes(playstyle);
         }).slice(0, LATE_SIZE);
         return {
             kind: 'items',
-            source: 'opgg',
+            source,
             variant,
             playstyle,
-            winRate: percent(entry.win, entry.play),
-            pickRate: typeof entry.pick_rate === 'number' ? Math.round(entry.pick_rate * 1000) / 10 : null,
-            games: Number(entry.play) || null,
-            items: { starter, core: ids, boots, late }
+            winRate,
+            pickRate,
+            games,
+            items: { starter, core: ids, boots: boots.filter(Boolean).slice(0, BOOTS_SIZE), late }
         };
     });
 }
@@ -118,10 +132,6 @@ export function parseUggItemBuild(overviewJson, { itemsById }) {
         games: Number(games) || null,
         items: { starter, core, boots: [], late: real(items.late).filter(id => !starter.includes(id)) }
     }];
-}
-
-export function aramggUrl(champId) {
-    return `https://data.dtodo.cn/api/v1/en/champions/${champId}.json`;
 }
 
 // Cards from single item counts, not cores: each lists a playstyle's most played
@@ -160,13 +170,40 @@ function singleItemBuilds(rows, { itemsById, source, boots, skip = [] }) {
         });
 }
 
-// Free and keyless; its dataVersion says when stored aramgg answers are out of date.
-export const ARAMGG_CONFIG_URL = 'https://data.dtodo.cn/api/v1/en/config.json';
+export function tencentUrl(champId) {
+    return `https://mlol.qt.qq.com/go/battle_info/odp_proxy/fuwen_hero_rank?championid=${champId}`;
+}
 
-export function parseAramggItemBuilds(json, { itemsById }) {
-    if (!Array.isArray(json?.data?.items)) return [];
-    const rows = json.data.items.map(i => ({ id: i.id, isBoots: i.isBoots, games: i.stats?.games, winRate: i.stats?.winRate }));
-    return singleItemBuilds(rows, { itemsById, source: 'aramgg' });
+// Chinese servers' Mayhem data behind 101.qq.com. Every field is a string: JSON, or
+// "ids$pickRate$winRate" rows joined by "#". Rates in the JSON fields are out of 10000.
+// A champion without data has an empty string instead of the object.
+export function parseTencentItemBuilds(json, { itemsById }) {
+    const text = Object.values(json?.data?._fieldValues || {})[0];
+    if (!text) return { builds: [], date: null };
+    const data = JSON.parse(text);
+    const rows = (field) => Object.values(JSON.parse(data[field] || '{}'));
+    const byPick = (a, b) => b.showrate - a.showrate;
+    const listed = (field) => String(data[field] || '').split('#').filter(Boolean)
+        .map(row => row.split('$'))
+        .sort((a, b) => b[1] - a[1])
+        .map(([ids]) => ids.split(',').map(Number).filter(id => isRealItem(itemsById, id)));
+
+    const cores = rows('itemcore_json').sort(byPick).map(row => ({
+        ids: String(row.itemcore).split('&').map(Number),
+        winRate: percent(row.winrate, 10000),
+        pickRate: percent(row.showrate, 10000),
+        games: null
+    }));
+    const builds = coreCards(cores, {
+        itemsById,
+        source: 'tencent',
+        boots: listed('itemshoes').map(ids => ids[0]),
+        starter: listed('itemout')[0] || [],
+        lateIds: rows('itemone_json').sort(byPick).map(row => Number(row.itemone)).filter(id => isRealItem(itemsById, id))
+    });
+    // dtstatdate is YYYYMMDD; the payload names no patch.
+    const date = /^(\d{4})(\d{2})(\d{2})$/.exec(data.dtstatdate || '');
+    return { builds, date: date ? date.slice(1).join('-') : null };
 }
 
 // Normal ARAM item counts, for the playstyles Mayhem data is too thin for.

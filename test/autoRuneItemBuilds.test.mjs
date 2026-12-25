@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-    aramggUrl,
     classifyCore,
     isRealItem,
     itemPlaystyles,
-    parseAramggItemBuilds,
     parseOpggAramItemBuilds,
     parseOpggItemBuilds,
-    parseUggItemBuild
+    parseTencentItemBuilds,
+    parseUggItemBuild,
+    tencentUrl
 } from '../modules/autoRune/itemBuilds.js';
 import { opggModeUrl } from '../modules/autoRune/sources.js';
 
@@ -71,45 +71,24 @@ test('OP.GG mode URLs: URF has a position segment, Arena does not', () => {
     assert.equal(opggModeUrl('arena', 145), 'https://lol-api-champion.op.gg/api/global/champions/arena/145');
 });
 
-test('aramgg: one card per playstyle from single items, each with its own numbers', () => {
-    const builds = parseAramggItemBuilds(fixture('aramgg_4.json'), { itemsById });
-    assert.deepEqual(builds.map(b => [b.source, b.playstyle, b.games, b.winRate, b.items.core]), [
-        ['aramgg', 'ap', null, null, [6655, 4645, 3089, 3100, 4646, 3135]],
-        ['aramgg', 'onhit', null, null, [3087, 3115, 3153]]   // only 2 crit items: no crit card
+test('Tencent Mayhem, Ahri: three AP cores by pick rate, without reorders', () => {
+    const { builds, date } = parseTencentItemBuilds(fixture('tencent_103.json'), { itemsById });
+    assert.equal(date, '2026-12-24');
+    assert.deepEqual(builds.map(b => [b.source, b.playstyle, b.games, b.winRate, b.pickRate, b.items.core]), [
+        ['tencent', 'ap', null, 52.9, 15.4, [6655, 4645, 3089]],
+        ['tencent', 'ap', null, 53.1, 7.1, [3118, 4645, 3089]],
+        ['tencent', 'ap', null, 50.6, 6.7, [6655, 4645, 4646]]     // 6655,4646,4645 is a reorder
     ]);
-    const [ap, onhit] = builds;
-    assert.deepEqual(ap.items.late, [2503, 6653, 3157, 3040, 3137, 4628]);
-    assert.deepEqual(ap.items.boots, [3020, 3008, 3009]);
-    assert.deepEqual(ap.items.starter, []);
-    assert.deepEqual(onhit.items.late, []);
-    assert.deepEqual(ap.itemStats[6655], { winRate: 57.6, games: 188801 });
-    assert.deepEqual(onhit.itemStats[3087], { winRate: 47.8, games: 8705 });
-    assert.ok(ap.items.core.every(id => itemPlaystyles(itemsById.get(id)).includes('ap')));
+    const [first] = builds;
+    assert.deepEqual(first.items.starter, [3802]);                 // the most picked set, not the first
+    assert.deepEqual(first.items.boots, [3020, 3008, 3158]);       // by pick rate
+    assert.deepEqual(first.items.late, [3118, 4646, 3135, 6653, 3157, 2503]);
 });
 
-test('aramgg: items under 1% of the most played one do not count', () => {
-    const json = fixture('aramgg_4.json');
-    json.data.items.find(i => i.id === 3153).stats.games = 1800;   // 1% of 188801 is 1888
-    assert.deepEqual(parseAramggItemBuilds(json, { itemsById }).map(b => b.playstyle), ['ap']);
-});
-
-test('aramgg: at most four cards, the most played playstyles first', () => {
-    const categories = ['CriticalStrike', 'Damage', 'SpellDamage', 'Health', null];
-    const items = [];
-    const byId = new Map();
-    categories.forEach((category, style) => {
-        for (let i = 0; i < 3; i++) {
-            const id = style * 10 + i + 1;
-            byId.set(id, { id, categories: category ? [category] : ['OnHit', 'AttackSpeed'] });
-            items.push({ id, isBoots: false, stats: { games: 1000 - id, winRate: 0.5, pickRate: 0.1 } });
-        }
-    });
-    assert.deepEqual(parseAramggItemBuilds({ data: { items } }, { itemsById: byId }).map(b => b.playstyle), ['crit', 'ad', 'ap', 'tank']);
-});
-
-test('aramgg: missing data gives no builds; URL', () => {
-    for (const bad of [null, {}, { data: {} }, { data: { items: [] } }]) assert.deepEqual(parseAramggItemBuilds(bad, { itemsById }), []);
-    assert.equal(aramggUrl(4), 'https://data.dtodo.cn/api/v1/en/champions/4.json');
+test('Tencent: no data gives no builds; URL', () => {
+    const empty = { data: { _fieldValues: { R15318: '' } } };
+    for (const bad of [null, {}, { data: {} }, empty]) assert.deepEqual(parseTencentItemBuilds(bad, { itemsById }), { builds: [], date: null });
+    assert.equal(tencentUrl(4), 'https://mlol.qt.qq.com/go/battle_info/odp_proxy/fuwen_hero_rank?championid=4');
 });
 
 test('OP.GG ARAM fill: only the playstyles asked for, from single item counts', () => {
@@ -130,4 +109,19 @@ test('OP.GG ARAM fill: the 1% floor and missing data', () => {
     const [crit] = parseOpggAramItemBuilds(json, { itemsById, skip: ['ap', 'onhit'] });
     assert.deepEqual(crit.items.core, [3094, 3031, 3085, 3032]);
     for (const bad of [null, {}, { data: {} }, { data: { last_items: [] } }]) assert.deepEqual(parseOpggAramItemBuilds(bad, { itemsById }), []);
+});
+
+test('OP.GG ARAM fill: at most four cards, the most played playstyles first', () => {
+    const categories = ['CriticalStrike', 'Damage', 'SpellDamage', 'Health', null];
+    const last = [];
+    const byId = new Map();
+    categories.forEach((category, style) => {
+        for (let i = 0; i < 3; i++) {
+            const id = style * 10 + i + 1;
+            byId.set(id, { id, categories: category ? [category] : ['OnHit', 'AttackSpeed'] });
+            last.push({ ids: [id], play: 1000 - id, win: 1 });
+        }
+    });
+    const builds = parseOpggAramItemBuilds({ data: { last_items: last } }, { itemsById: byId, skip: [] });
+    assert.deepEqual(builds.map(b => b.playstyle), ['crit', 'ad', 'ap', 'tank']);
 });

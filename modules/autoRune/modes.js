@@ -41,9 +41,9 @@ export function resolveMode(gameMode, queueId) {
 }
 
 // The user's source toggles cover ranked and ARAM; a fun mode shows what has its data.
-export function modeSources(mode, { enabledSources = [], hasAramggKey = false } = {}) {
+export function modeSources(mode, { enabledSources = [] } = {}) {
     if (mode === 'urf' || mode === 'arena') return ['opgg'];
-    if (mode === 'mayhem') return hasAramggKey ? ['aramgg', 'ugg'] : ['ugg'];
+    if (mode === 'mayhem') return ['tencent', 'ugg'];
     return enabledSources.slice();
 }
 

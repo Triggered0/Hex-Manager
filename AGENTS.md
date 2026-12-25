@@ -21,7 +21,9 @@
 - ARAM Mayhem (`KIWI`, queues 2400 and 3270) item sources, checked with Ahri on 2026-12-25:
   - U.GG's Mayhem page takes its items from `overview/{patch}/normal_aram`, so they are normal ARAM items. Only its augments are Mayhem data (`static.bigbrain.gg/custom-aram-mayhem/`).
   - OP.GG's JSON API answers 422 "Mode was invalid" for Mayhem. Its web page has Mayhem builds but sends no CORS header, so the client cannot fetch it. The same goes for `arammayhem.com`.
-  - aramgg (`https://data.dtodo.cn/api/v1/en/champions/{id}.json`) allows CORS but needs a per-user key (401 without one). Its keyless `/api/mcp/public` tool `get_champion_meta` returned core items with game counts, by name only and without starting items.
+  - aramgg (`data.dtodo.cn`) needs a per-user key; it was replaced by Tencent so nobody has to get one (owner, 2026-12-25). Don't re-add it.
+  - Tencent `mlol.qt.qq.com/go/battle_info/odp_proxy/fuwen_hero_rank?championid={id}` (behind 101.qq.com) is the Mayhem source: keyless, CORS works from the client page, Chinese servers only, undocumented. Cores, starting items, boots and single items with pick and win rates; no game counts, no patch (`dtstatdate` only). An unknown champion gives an empty string (2026-12-25).
+  - Riot Match-V5 answers 403 for Mayhem (developer-relations #1109), so our own crawler cannot cover it.
 - Other fun-mode sources, checked with Jinx on 2026-12-25 (`meta.version` in the payload is the patch the data is from):
   - OP.GG `champions/urf/{id}/NONE` has the ranked payload shape, from patch 16.04. `champions/nexus_blitz/{id}/NONE` is from 13.23.
   - OP.GG `champions/arena/{id}` (no position segment) is from 16.24: `core_items`, `boots`, `last_items` and `prism_items`, no runes, empty `starter_items`. Item ids are the Arena ones (`223031`).
@@ -44,10 +46,5 @@
   - `/lol-game-queues/v1/queues` `gameMode` values match `modes.js` for queues 420, 450, 480, 900, 1700, 1750, 1900, 2400, 2450, 3140, 3270 and 3280.
   - The client stores Arena item ids in an item set with `associatedMaps: [30]` and returns them unchanged. Whether the Arena shop shows the set is not checked yet.
   - The worktree's modules import in the client page from `https://plugins/Hex-Manager/.claude/worktrees/{name}/`, so new code can be run live before it is merged. Restore `window.Utils` afterwards.
-- aramgg keyed payload (`parseAramggItemBuilds`), read with champions 4, 103 and 145 on 2026-12-25:
-  - `data.items[]` holds 25 single items with `id`, `isBoots` and `stats.{games, winRate, pickRate}` (rates 0-1); the patch is `meta.gamePatch`. `data.build` has no multi-item cores, and its `summonerSpells` and `skillOrders` are queue 450 (ARAM) data, so don't use them.
-  - A single item counts from 1% of the champion's most played one; at that floor Twisted Fate gets AP and on-hit cards, and no crit card (2 crit items).
-  - Each champion costs 2 of the key's 200 daily credits, so answers are stored across restarts until `config.json` (keyless, free) reports a new `dataVersion` (2026-12-25).
 - Build data is stored unprocessed under `autoRuneImporter.buildCache`, other sources until the live patch changes or 24 h pass. A parser change that alters the stored shape must bump `BUILD_CACHE_VERSION`, or users keep the old shape.
-- Applying an item card writes one item set per playstyle card (uid prefix `hex-autorune-item`). Twisted Fate has only two crit items in Mayhem data, so missing playstyles come from his normal ARAM items and are marked "ARAM" (2026-12-25).
-  - The key is the user's: never log it, render it or commit it, and send it only to `data.dtodo.cn`.
+- Applying an item card writes one item set per playstyle card (uid prefix `hex-autorune-item`). Mayhem playstyles missing from the Mayhem cores come from normal ARAM items and are marked "ARAM" (2026-12-25).

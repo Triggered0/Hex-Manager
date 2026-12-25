@@ -16,8 +16,7 @@ test('sources per mode', () => {
     assert.deepEqual(modeSources('ranked', { enabledSources: ['ugg'] }), ['ugg']);
     assert.deepEqual(modeSources('urf', { enabledSources: ['ugg'] }), ['opgg'], 'a disabled source is still the only one');
     assert.deepEqual(modeSources('arena', { enabledSources: all }), ['opgg']);
-    assert.deepEqual(modeSources('mayhem', { enabledSources: all, hasAramggKey: true }), ['aramgg', 'ugg']);
-    assert.deepEqual(modeSources('mayhem', { enabledSources: all, hasAramggKey: false }), ['ugg']);
+    assert.deepEqual(modeSources('mayhem', { enabledSources: all }), ['tencent', 'ugg']);
 });
 
 test('maps, runes and patches', () => {

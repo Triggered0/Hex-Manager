@@ -21,7 +21,7 @@ import {
     uggMainPosition,
     uggPatches
 } from './autoRune/sources.js';
-import { ARAMGG_CONFIG_URL, aramggUrl, parseAramggItemBuilds, parseOpggAramItemBuilds, parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
+import { parseOpggAramItemBuilds, parseOpggItemBuilds, parseTencentItemBuilds, parseUggItemBuild, tencentUrl } from './autoRune/itemBuilds.js';
 import { isItemMode, isOlderPatch, modeHasRunes, modeMapId, modeSources, resolveMode } from './autoRune/modes.js';
 
 const MODULE_KEY = 'autoRuneImporter';
@@ -42,8 +42,6 @@ let widgetOpacity = 0.96; // 0.60 - 1.0
 let autoCollapseOnApply = false;
 let playApplySound = true;
 let junglerSmiteHandling = true;
-// The user's own aramgg key; unlocks Mayhem item statistics. Never logged or rendered.
-let aramggKey = '';
 let aramModeHandling = true;
 let savedPosition = null; // { h: 'left'|'right', v: 'top'|'bottom', x, y }: px gaps to those two window edges
 
@@ -122,17 +120,16 @@ export const ALL_SOURCES = [
     }
 ];
 
-// Mayhem only, and only with the user's key, so it stays out of ALL_SOURCES and the source settings.
-const ARAMGG_KEY_PAGE = 'data.dtodo.cn/developer.html';
-const ARAMGG_SOURCE = { id: 'aramgg', name: 'aramgg', domain: 'data.dtodo.cn', desc: 'aramgg Mayhem item statistics' };
+// Mayhem only, so it stays out of ALL_SOURCES and the source settings.
+const TENCENT_SOURCE = { id: 'tencent', name: 'Tencent', domain: '101.qq.com', desc: 'Tencent Mayhem item statistics' };
 
 function getSource(id) {
-    return id === ARAMGG_SOURCE.id ? ARAMGG_SOURCE : ALL_SOURCES.find(s => s.id === id);
+    return id === TENCENT_SOURCE.id ? TENCENT_SOURCE : ALL_SOURCES.find(s => s.id === id);
 }
 
 // Source tabs for the current mode; the active one is always among them.
 function visibleSourceIds() {
-    return modeSources(currentMode || 'ranked', { enabledSources, hasAramggKey: Boolean(aramggKey) });
+    return modeSources(currentMode || 'ranked', { enabledSources });
 }
 
 function ensureActiveSource() {
@@ -170,7 +167,6 @@ function loadSettings() {
     junglerSmiteHandling = Utils.Store.get(MODULE_KEY, 'junglerSmiteHandling') ?? true;
     aramModeHandling = Utils.Store.get(MODULE_KEY, 'aramModeHandling') ?? true;
     savedPosition = Utils.Store.get(MODULE_KEY, 'savedPosition') || null;
-    aramggKey = Utils.Store.get(MODULE_KEY, 'aramggKey') || '';
 }
 
 function getStyleInfo(styleId) {
@@ -224,15 +220,10 @@ let perkStylesData = null;
 let perksById = new Map();
 let itemsById = new Map();
 let uggPatchList = null;
-let aramggDataVersion = null;
 let opggChampionList = null;
 
-async function fetchJson(url, headers) {
-    const resp = await fetch(url, {
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        // A request carrying the user's key must not follow a redirect to another host.
-        ...(headers && { headers, redirect: 'error' })
-    });
+async function fetchJson(url) {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!resp.ok) throw Object.assign(new Error(`HTTP ${resp.status} for ${url}`), { status: resp.status });
     return resp.json();
 }
@@ -261,12 +252,6 @@ async function ensureItemData() {
 async function ensureUggPatches() {
     if (!uggPatchList?.length) uggPatchList = uggPatches(await fetchJson(UGG_VERSIONS_URL));
     return uggPatchList;
-}
-
-// About a second per request, so it is read once, like the patch list.
-async function ensureAramggDataVersion() {
-    if (!aramggDataVersion) aramggDataVersion = (await fetchJson(ARAMGG_CONFIG_URL))?.dataVersion || null;
-    return aramggDataVersion;
 }
 
 async function fetchOpggBuilds(champId, position) {
@@ -396,27 +381,20 @@ async function loadUggMayhemBuilds(champId) {
     return { raws: [], patch: null, notices: [] };
 }
 
-const ARAMGG_ERRORS = {
-    401: 'aramgg rejected the API key. Showing normal ARAM data.',
-    429: "aramgg's daily credits or request limit are used up. Showing normal ARAM data."
-};
-
 const MAX_MAYHEM_CARDS = 4;
 
-// Mayhem with the user's key. A failed request shows the labelled ARAM card instead, uncached.
-async function loadAramggBuilds(champId) {
+// A failed request shows the labelled ARAM card instead, uncached.
+async function loadTencentBuilds(champId) {
     const items = await ensureItemData();
-    let json;
+    let parsed;
     try {
-        json = await fetchJson(aramggUrl(champId), { Authorization: `Bearer ${aramggKey}` });
+        parsed = parseTencentItemBuilds(await fetchJson(tencentUrl(champId)), { itemsById: items });
     } catch (e) {
-        // The status only: a fetch error text can quote the request headers.
-        Utils.Debug.warn(`[AutoRune] aramgg request failed (${e.status || 'network'})`);
+        Utils.Debug.warn('[AutoRune] Tencent request failed:', e);
         const fallback = await loadUggMayhemBuilds(champId);
-        const message = ARAMGG_ERRORS[e.status] || 'Could not reach aramgg. Showing normal ARAM data.';
-        return { ...fallback, notices: [message, ...fallback.notices], keep: false };
+        return { ...fallback, notices: ['Could not reach Tencent. Showing normal ARAM data.', ...fallback.notices], keep: false };
     }
-    const mayhem = parseAramggItemBuilds(json, { itemsById: items });
+    const { builds: mayhem, date } = parsed;
     let persist = true;
     const fill = await fetchJson(opggBuildUrl(champId, 'ARAM'))
         .then(aram => parseOpggAramItemBuilds(aram, {
@@ -429,38 +407,40 @@ async function loadAramggBuilds(champId) {
             persist = false;
             return [];
         });
-    const added = fill.slice(0, MAX_MAYHEM_CARDS - mayhem.length);
-    // An answer costs credits, so it is kept even when it holds no playstyle.
+    // Variants number the item cards, so the filled ones continue after Mayhem's.
+    const added = fill.slice(0, MAX_MAYHEM_CARDS - mayhem.length).map((b, i) => ({ ...b, variant: mayhem.length + i }));
+    const raws = [...mayhem, ...added];
     return {
-        raws: [...mayhem, ...added],
-        patch: json?.meta?.gamePatch || null,
+        raws,
+        patch: null,
+        date,
         notices: added.length ? ['Playstyles marked ARAM use normal ARAM data.'] : [],
-        keep: true,
+        keep: raws.length > 0,
         persist
     };
 }
 
 async function fetchBuilds(mode, champId, position, source) {
     if (mode === 'urf' || mode === 'arena') return loadOpggModeBuilds(mode, champId);
-    if (mode === 'mayhem') return source === 'aramgg' ? loadAramggBuilds(champId) : loadUggMayhemBuilds(champId);
+    if (mode === 'mayhem') return source === 'tencent' ? loadTencentBuilds(champId) : loadUggMayhemBuilds(champId);
     const fetcher = SOURCE_FETCHERS[source];
     return { raws: fetcher ? await fetcher(champId, position) : [], patch: null, notices: [] };
 }
 
 // Names, icons and notices are made on every load, so stored builds follow the client language.
-async function presentBuilds({ raws, patch, notices }, mode, champId) {
+async function presentBuilds({ raws, patch, date, notices }, mode, champId) {
     if (raws.some(raw => raw.kind === 'items')) await ensureItemData();
     if (raws.some(raw => raw.kind !== 'items')) await ensurePerkData();
     const builds = raws.map(raw => raw.kind === 'items' ? decorateItemBuild(raw, champId, mode) : decorateBuild(raw, champId));
     const shown = notices.map(key => t(key));
     if (patch) shown.push(await patchNotice(patch));
+    if (date) shown.push(t('Chinese server data from {{date}}', { date }));
     return { builds, patch, notices: shown };
 }
 
-// What stored builds were made from: aramgg's data version, or the live patch. null when unreadable.
-async function dataStamp(source) {
+// What stored builds were made from: the live patch. null when unreadable.
+async function dataStamp() {
     try {
-        if (source === 'aramgg') return await ensureAramggDataVersion();
         return (await ensureUggPatches())[0] || null;
     } catch (e) {
         Utils.Debug.warn('[AutoRune] Data version check failed:', e);
@@ -468,19 +448,19 @@ async function dataStamp(source) {
     }
 }
 
-function readStored(key, source, stamp) {
+function readStored(key, stamp) {
     const entry = Utils.Store.get(MODULE_KEY, BUILD_CACHE)?.[key];
     if (entry?.v !== BUILD_CACHE_VERSION) return null;
     if (stamp && entry.stamp !== stamp) return null;
-    // Win rates move within a patch; aramgg says itself when its data changes.
-    if (source !== 'aramgg' && Date.now() - entry.savedAt > BUILD_CACHE_TTL_MS) return null;
+    // Win rates move within a patch.
+    if (Date.now() - entry.savedAt > BUILD_CACHE_TTL_MS) return null;
     return entry.result;
 }
 
-function writeStored(key, stamp, { raws, patch, notices }) {
+function writeStored(key, stamp, { raws, patch, date, notices }) {
     const cache = {
         ...Utils.Store.get(MODULE_KEY, BUILD_CACHE),
-        [key]: { v: BUILD_CACHE_VERSION, stamp, savedAt: Date.now(), result: { raws, patch, notices } }
+        [key]: { v: BUILD_CACHE_VERSION, stamp, savedAt: Date.now(), result: { raws, patch, date, notices } }
     };
     const oldestFirst = Object.keys(cache).sort((a, b) => cache[a].savedAt - cache[b].savedAt);
     oldestFirst.slice(0, Math.max(0, oldestFirst.length - BUILD_CACHE_MAX)).forEach(k => delete cache[k]);
@@ -496,8 +476,8 @@ async function loadBuilds(mode, champId, position, source) {
     const key = buildsCacheKey(mode, champId, position, source);
     if (buildsCache.has(key)) return buildsCache.get(key);
 
-    const stamp = await dataStamp(source);
-    const stored = readStored(key, source, stamp);
+    const stamp = await dataStamp();
+    const stored = readStored(key, stamp);
     const fetched = stored || await fetchBuilds(mode, champId, position, source);
     const keep = Boolean(stored) || (fetched.keep ?? fetched.raws.length > 0);
     if (!stored && stamp && keep && (fetched.persist ?? true)) writeStored(key, stamp, fetched);
@@ -1625,22 +1605,6 @@ async function onChampSelectSession(session) {
 // Settings & Lifecycle
 // ---------------------------------------------------------
 
-const KEY_MASK = '••••••••';
-
-function saveAramggKey(key) {
-    aramggKey = key;
-    Utils.Store.set(MODULE_KEY, 'aramggKey', key);
-    // Mayhem results depend on the key.
-    for (const cacheKey of [...buildsCache.keys()]) {
-        if (cacheKey.startsWith('mayhem_')) buildsCache.delete(cacheKey);
-    }
-    // The mode outlives a game, so the next Mayhem champ select would keep the old tab.
-    if (currentMode === 'mayhem') {
-        activeSource = visibleSourceIds()[0];
-        if (widgetElement) refreshBuilds();
-    }
-}
-
 function renderExtraSettings(container) {
     const visibleSources = ALL_SOURCES.filter(s => enabledSources.includes(s.id));
     const sourceOptionsHtml = (visibleSources.length > 0 ? visibleSources : ALL_SOURCES).map(src => {
@@ -1727,18 +1691,7 @@ function renderExtraSettings(container) {
                 </div>
             </div>
 
-            <!-- Row 4: aramgg key -->
-            <div style="background:rgba(255,255,255,0.02);border:1px solid rgba(200,170,110,0.15);border-radius:8px;padding:12px;">
-                <div style="font-size:13px;font-weight:700;color:#c8aa6e;margin-bottom:4px;">${t('aramgg API Key')}</div>
-                <div style="font-size:11px;color:#8a9aaa;margin-bottom:8px;">${t('Unlocks Mayhem item statistics. Sign in with GitHub at data.dtodo.cn/developer.html for a free key (200 credits a day, 2 per champion).')
-                    .replace(ARAMGG_KEY_PAGE, `<a class="srw-key-link" href="https://${ARAMGG_KEY_PAGE}" style="color:#c8aa6e;text-decoration:underline;cursor:pointer;">${ARAMGG_KEY_PAGE}</a>`)}</div>
-                <div style="display:flex;gap:8px;">
-                    <input type="password" id="srw-aramgg-key" autocomplete="off" placeholder="${aramggKey ? KEY_MASK : escapeHtml(t('Paste your key'))}" style="flex:1;background:#111;color:#f0e6d2;border:1px solid #3e2e13;padding:6px 10px;border-radius:4px;outline:none;">
-                    <button id="srw-aramgg-remove" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);color:#8a9aaa;padding:6px 10px;border-radius:4px;font-size:12px;cursor:pointer;">${t('Remove Key')}</button>
-                </div>
-            </div>
-
-            <!-- Row 5: Source Customizer -->
+            <!-- Row 4: Source Customizer -->
             <div style="background:rgba(255,255,255,0.02);border:1px solid rgba(200,170,110,0.15);border-radius:8px;padding:12px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
                     <div>
@@ -1756,27 +1709,6 @@ function renderExtraSettings(container) {
             </div>
         </div>
     `;
-
-    // The client opens window.open targets in the default browser; a plain link would navigate the client.
-    container.querySelector('.srw-key-link')?.addEventListener('click', (e) => {
-        e.preventDefault();
-        window.open(e.currentTarget.href, '_blank');
-    });
-    const keyInput = container.querySelector('#srw-aramgg-key');
-    keyInput?.addEventListener('change', () => {
-        const key = keyInput.value.trim();
-        keyInput.value = '';
-        if (!key) return;
-        saveAramggKey(key);
-        keyInput.placeholder = KEY_MASK;
-        Utils.Toast.success(t('aramgg key saved.'));
-    });
-    container.querySelector('#srw-aramgg-remove')?.addEventListener('click', (e) => {
-        e.preventDefault();
-        saveAramggKey('');
-        keyInput.value = '';
-        keyInput.placeholder = t('Paste your key');
-    });
 
     const collapseCb = container.querySelector('#srw-auto-collapse-cb');
     collapseCb?.addEventListener('change', (e) => {
