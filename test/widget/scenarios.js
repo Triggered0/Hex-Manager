@@ -515,3 +515,19 @@ await scenario('riot-source-gone', async () => {
     eq($$('.srw-source-pill').map(el => el.dataset.src), ['opgg', 'ugg'], 'tabs');
     eq(activeTab(), 'opgg', 'tab');
 });
+
+await scenario('no-champion-icon', async () => {
+    await start({ champ: 0, position: 'middle' });
+    // The client's own "no champion" icon; profile icons are .jpg, so a .png path there is a broken image.
+    eq($$('.srw-champ-icon').map(el => el.getAttribute('src')), ['/lol-game-data/assets/v1/champion-icons/-1.png'], 'icon');
+});
+
+await scenario('aramgg-version-once', async () => {
+    const game = { ...MAYHEM, champ: 103 };
+    await start({ ...game, ...KEYED, overrides: { [ARAMGG(103)]: { body: ARAMGG_BODY }, [ARAMGG(4)]: { body: ARAMGG_BODY } } });
+    setGame({ ...game, champ: 4 });
+    emit('/lol-champ-select/v1/session', lcu['/lol-champ-select/v1/session']);
+    await sleep(600);
+    eq([requestsFor(ARAMGG(103)), requestsFor(ARAMGG(4))], [1, 1], 'champion requests');
+    eq(requestsFor(ARAMGG_CONFIG), 1, 'version checks');
+});

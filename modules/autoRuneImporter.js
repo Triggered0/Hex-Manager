@@ -224,6 +224,7 @@ let perkStylesData = null;
 let perksById = new Map();
 let itemsById = new Map();
 let uggPatchList = null;
+let aramggDataVersion = null;
 let opggChampionList = null;
 
 async function fetchJson(url, headers) {
@@ -260,6 +261,12 @@ async function ensureItemData() {
 async function ensureUggPatches() {
     if (!uggPatchList?.length) uggPatchList = uggPatches(await fetchJson(UGG_VERSIONS_URL));
     return uggPatchList;
+}
+
+// About a second per request, so it is read once, like the patch list.
+async function ensureAramggDataVersion() {
+    if (!aramggDataVersion) aramggDataVersion = (await fetchJson(ARAMGG_CONFIG_URL))?.dataVersion || null;
+    return aramggDataVersion;
 }
 
 async function fetchOpggBuilds(champId, position) {
@@ -453,7 +460,7 @@ async function presentBuilds({ raws, patch, notices }, mode, champId) {
 // What stored builds were made from: aramgg's data version, or the live patch. null when unreadable.
 async function dataStamp(source) {
     try {
-        if (source === 'aramgg') return (await fetchJson(ARAMGG_CONFIG_URL))?.dataVersion || null;
+        if (source === 'aramgg') return await ensureAramggDataVersion();
         return (await ensureUggPatches())[0] || null;
     } catch (e) {
         Utils.Debug.warn('[AutoRune] Data version check failed:', e);
@@ -1273,7 +1280,7 @@ function renderWidget(champId, position, builds, failed = false) {
         : t('Select a Champion');
     const champIcon = hasChamp 
         ? `/lol-game-data/assets/v1/champion-icons/${champId}.png` 
-        : '/lol-game-data/assets/v1/profile-icons/29.png';
+        : '/lol-game-data/assets/v1/champion-icons/-1.png';
 
     if (!widgetElement) {
         widgetElement = document.createElement('div');
