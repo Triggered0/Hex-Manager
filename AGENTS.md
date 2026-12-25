@@ -18,6 +18,14 @@
     - U.GG's overview page is not the most played page. For Ahri mid it had 9997 games, while the most played page had 53271, so the U.GG tab's first build differs from u.gg's recommendation.
     - Fixtures keep only block 0 of one role slice.
   - U.GG perk ids come unordered, so every page goes through `orderPerks` (perkstyles slot order) before it is applied.
+- ARAM Mayhem (`KIWI`, queues 2400 and 3270) item sources, checked with Ahri on 2026-12-25:
+  - U.GG's Mayhem page takes its items from `overview/{patch}/normal_aram`, so they are normal ARAM items. Only its augments are Mayhem data (`static.bigbrain.gg/custom-aram-mayhem/`).
+  - OP.GG's JSON API answers 422 "Mode was invalid" for Mayhem. Its web page has Mayhem builds but sends no CORS header, so the client cannot fetch it. The same goes for `arammayhem.com`.
+  - aramgg (`https://data.dtodo.cn/api/v1/en/champions/{id}.json`) allows CORS but needs a per-user key (401 without one). Its keyless `/api/mcp/public` tool `get_champion_meta` returned core items with game counts, by name only and without starting items.
+- Other fun-mode sources, checked with Jinx on 2026-12-25 (`meta.version` in the payload is the patch the data is from):
+  - OP.GG `champions/urf/{id}/NONE` has the ranked payload shape, from patch 16.04. `champions/nexus_blitz/{id}/NONE` is from 13.23.
+  - OP.GG `champions/arena/{id}` (no position segment) is from 16.24: `core_items`, `boots`, `last_items` and `prism_items`, no runes, empty `starter_items`. Item ids are the Arena ones (`223031`).
+  - OP.GG answers 422 for `arurf`, `one_for_all`, `ultimate_spellbook` and `brawl`. U.GG's overview answers 403 for all of these modes, `urf` and `arena` included.
 - The queue is read from `/lol-gameflow/v1/session` → `gameData.queue`. The champ-select session also carries `queueId` (3140 in Practice Tool, checked live on 2026-12-15).
 - `Utils.LCU.observe` callbacks get `{ data, eventType, uri }` from both delivery paths. Pengu's `ctx.socket.observe` already passes that event, so `_subscribe` must not wrap it again. Wrapping it put the event object in `e.data` and left Auto Rune's `currentPhase` stuck as an object, so the widget never appeared (measured 2026-12-15).
 - Live checks run through CEF remote debugging at `http://127.0.0.1:8888` (CDP `Runtime.evaluate` in the client page).
