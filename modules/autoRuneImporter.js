@@ -2,7 +2,7 @@
  * @name Hex-AutoRuneImporter
  * @version 3.0.0
  * @author Triggered0
- * @description Imports rune pages, summoner spells and item sets in champ select from real OP.GG and U.GG statistics or Riot's recommended pages, through a draggable build selector widget.
+ * @description Imports rune pages, summoner spells and item sets in champ select from real OP.GG and U.GG statistics, through a draggable build selector widget.
  * @link https://github.com/Triggered0/Hex-Manager
  */
 import Utils, { t } from '../core/utils.js';
@@ -14,7 +14,6 @@ import {
     opggMainPosition,
     opggModeUrl,
     parseOpgg,
-    parseRiotRecommended,
     parseUgg,
     parseUggBuilds,
     uggBuildUrl,
@@ -34,7 +33,7 @@ let importSpells = true;
 let importItemSets = true;
 let flashKeyPreference = 'D'; // 'D' | 'F' | 'keep'
 let defaultSource = 'opgg';
-let enabledSources = ['opgg', 'ugg', 'riot'];
+let enabledSources = ['opgg', 'ugg'];
 let showWidget = true;
 
 // QoL Options
@@ -120,13 +119,6 @@ export const ALL_SOURCES = [
         name: 'U.GG',
         domain: 'u.gg',
         desc: 'U.GG Emerald+ statistics (world)'
-    },
-    {
-        id: 'riot',
-        name: 'Riot',
-        domain: 'leagueoflegends.com',
-        desc: 'Riot recommended pages (client)',
-        customHtml: `<svg role="img" viewBox="0 0 24 24" width="14" height="14" fill="#c8aa6e" style="flex-shrink:0;"><title>League of Legends</title><path d="m1.912 0 1.212 2.474v19.053L1.912 24h14.73l1.337-4.682H8.33V0ZM12 1.516c-.913 0-1.798.112-2.648.312v1.74a9.738 9.738 0 0 1 2.648-.368c5.267 0 9.536 4.184 9.536 9.348a9.203 9.203 0 0 1-2.3 6.086l-.273.954-.602 2.112c2.952-1.993 4.89-5.335 4.89-9.122C23.25 6.468 18.213 1.516 12 1.516Zm0 2.673c-.924 0-1.814.148-2.648.414v13.713h8.817a8.246 8.246 0 0 0 2.36-5.768c0-4.617-3.818-8.359-8.529-8.359zM2.104 7.312A10.858 10.858 0 0 0 .75 12.576c0 1.906.492 3.7 1.355 5.266z"/></svg>`
     }
 ];
 
@@ -145,11 +137,10 @@ function visibleSourceIds() {
 
 function ensureActiveSource() {
     const ids = visibleSourceIds();
-    if (!ids.includes(activeSource)) activeSource = ids[0] || 'riot';
+    if (!ids.includes(activeSource)) activeSource = ids[0] || 'opgg';
 }
 
 function getSourceLogoHtml(src) {
-    if (src.customHtml) return src.customHtml;
     const faviconUrl = `https://www.google.com/s2/favicons?domain=${src.domain}&sz=64`;
     return `<img class="srw-source-logo" src="${faviconUrl}" alt="${src.name}" style="width:14px;height:14px;border-radius:3px;object-fit:contain;flex-shrink:0;">`;
 }
@@ -225,7 +216,7 @@ function playHextechChime() {
 }
 
 // ---------------------------------------------------------
-// Build Data (OP.GG, U.GG, Riot recommended pages)
+// Build Data (OP.GG, U.GG)
 // ---------------------------------------------------------
 
 const FETCH_TIMEOUT_MS = 6000;
@@ -298,15 +289,7 @@ async function fetchUggBuilds(champId, position) {
     return [];
 }
 
-async function fetchRiotBuilds(champId, position) {
-    const styles = await ensurePerkData();
-    const mapId = position === 'ARAM' ? 12 : 11;
-    const lcuPosition = position && position !== 'ARAM' ? position : 'NONE';
-    const pages = await Utils.LCU.get(`/lol-perks/v1/recommended-pages/champion/${champId}/position/${lcuPosition}/map/${mapId}`);
-    return parseRiotRecommended(pages, { styles, position });
-}
-
-const SOURCE_FETCHERS = { opgg: fetchOpggBuilds, ugg: fetchUggBuilds, riot: fetchRiotBuilds };
+const SOURCE_FETCHERS = { opgg: fetchOpggBuilds, ugg: fetchUggBuilds };
 
 function fallbackSpells(position) {
     if (position === 'ARAM') return [4, 32];
@@ -506,10 +489,8 @@ async function loadBuilds(mode, champId, position, source) {
     const key = buildsCacheKey(mode, champId, position, source);
     if (buildsCache.has(key)) return buildsCache.get(key);
 
-    // Riot's pages come from the client itself, so storing them saves nothing.
-    const storable = source !== 'riot';
-    const stamp = storable ? await dataStamp(source) : null;
-    const stored = storable ? readStored(key, source, stamp) : null;
+    const stamp = await dataStamp(source);
+    const stored = readStored(key, source, stamp);
     const fetched = stored || await fetchBuilds(mode, champId, position, source);
     const keep = Boolean(stored) || (fetched.keep ?? fetched.raws.length > 0);
     if (!stored && stamp && keep && (fetched.persist ?? true)) writeStored(key, stamp, fetched);
@@ -1880,7 +1861,7 @@ export function init(context) {
         window.HexManager.registerModule({
             id: MODULE_KEY,
             name: t('Auto Rune & Spells'),
-            description: t('Imports rune pages, summoner spells and item sets from real OP.GG and U.GG statistics or Riot recommended pages, with a champ-select build selector widget.'),
+            description: t('Imports rune pages, summoner spells and item sets from real OP.GG and U.GG statistics, with a champ-select build selector widget.'),
             settings: [
                 {
                     type: 'toggle',

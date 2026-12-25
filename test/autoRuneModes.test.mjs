@@ -12,7 +12,7 @@ test('modes resolve by exact name, then by queue', () => {
 });
 
 test('sources per mode', () => {
-    const all = ['opgg', 'ugg', 'riot'];
+    const all = ['opgg', 'ugg'];
     assert.deepEqual(modeSources('ranked', { enabledSources: ['ugg'] }), ['ugg']);
     assert.deepEqual(modeSources('urf', { enabledSources: ['ugg'] }), ['opgg'], 'a disabled source is still the only one');
     assert.deepEqual(modeSources('arena', { enabledSources: all }), ['opgg']);

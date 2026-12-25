@@ -509,3 +509,9 @@ await scenario('key-page-link', async () => {
     }
     eq(opened, [['https://data.dtodo.cn/developer.html', '_blank']], 'opened');
 });
+
+await scenario('riot-source-gone', async () => {
+    await start({ champ: 103, position: 'middle', settings: { source: 'riot', enabledSources: ['riot'] } });
+    eq($$('.srw-source-pill').map(el => el.dataset.src), ['opgg', 'ugg'], 'tabs');
+    eq(activeTab(), 'opgg', 'tab');
+});

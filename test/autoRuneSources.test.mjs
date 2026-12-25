@@ -5,7 +5,6 @@ import {
     parseOpgg,
     parseUgg,
     parseUggBuilds,
-    parseRiotRecommended,
     orderPerks,
     isValidPage,
     uggPatches,
@@ -152,19 +151,6 @@ test('illegal pages are rejected', () => {
     assert.equal(orderPerks(styles, 8100, 8200, [8112, 8139, 8140, 8106, 8226, 8237], [5001, 5008, 5005]), null, 'shards in wrong slots');
     assert.equal(orderPerks(styles, 8100, 8200, [8112, 8139, 8140, 8226, 8237], [5005, 5008, 5001]), null, 'missing primary perk');
     assert.equal(isValidPage(styles, { primaryStyleId: 8100, subStyleId: 8200, selectedPerkIds: [8112, 8106, 8139, 8140, 8226, 8237, 5005, 5008, 5001] }), false, 'unordered page');
-});
-
-test('Riot recommended pages parse in both LCU shapes', () => {
-    const perks = [8112, 8139, 8140, 8106, 8226, 8237, 5005, 5008, 5001];
-    const builds = parseRiotRecommended([
-        { primaryPerkStyleId: 8100, secondaryPerkStyleId: 8200, perks: perks.map(id => ({ id })), summonerSpellIds: [4, 14], position: 'MIDDLE' },
-        { primaryStyleId: 8100, subStyleId: 8200, selectedPerkIds: perks },
-        { primaryStyleId: 8100, subStyleId: 8200, selectedPerkIds: [1, 2, 3] }
-    ], { styles, position: 'MIDDLE' });
-    assert.equal(builds.length, 2);
-    builds.forEach(assertLegalPage);
-    assert.deepEqual(builds[0].spells, [4, 14]);
-    assert.equal(builds[1].spells, null);
 });
 
 test('positions, patches and URLs', () => {

@@ -34,7 +34,7 @@
   - When the 90 s pick timer runs out with a hovered champion, the game launches.
 - The owner wants no close (✕) button on the champ-select widget, only minimize (2026-12-15).
 - LCU perks and item-set paths, checked against a live client on 2026-12-15:
-  - `/lol-perks/v1/recommended-pages/champion/{id}/position/{POS}/map/{11|12}` works with `MIDDLE`, `middle` and `NONE`. Its pages use `primaryPerkStyleId`, `secondaryPerkStyleId`, `perks[].id` and `summonerSpellIds`.
+  - The Riot source (recommended pages) was removed: the client already offers those runes itself (owner, 2026-12-25). Don't re-add it.
   - `POST /lol-perks/v1/pages` returns 200 and makes the new page current. At the page limit it returns 400 "Max pages reached".
   - `PUT /lol-perks/v1/pages/{id}` returns 201. `PUT /lol-perks/v1/currentpage` takes a bare id body and returns 201.
   - `/lol-item-sets/v1/item-sets/{summonerId|accountId}/sets` both return the same sets.

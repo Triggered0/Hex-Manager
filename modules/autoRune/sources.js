@@ -339,38 +339,3 @@ export function parseUggBuilds(buildsJson, overviewJson, { styles, position, lim
     builds.forEach((b, i) => { b.variant = i; });
     return builds;
 }
-
-/**
- * LCU /lol-perks/v1/recommended-pages/... payload -> raw builds. Accepts both
- * the recommended-page shape (perks[], primaryPerkStyleId) and the regular
- * page shape (selectedPerkIds, primaryStyleId).
- */
-export function parseRiotRecommended(pages, { styles, position } = {}) {
-    if (!Array.isArray(pages)) return [];
-    const builds = [];
-    for (const page of pages) {
-        const primaryStyleId = Number(page.primaryPerkStyleId || page.primaryStyleId);
-        const subStyleId = Number(page.secondaryPerkStyleId || page.subStyleId);
-        const ids = Array.isArray(page.perks)
-            ? page.perks.map(p => Number(p?.id ?? p))
-            : (page.selectedPerkIds || []).map(Number);
-        if (ids.length !== 9) continue;
-        const perks = orderPerks(styles, primaryStyleId, subStyleId, ids.slice(0, 6), ids.slice(6));
-        if (!perks) continue;
-        const spells = Array.isArray(page.summonerSpellIds) ? page.summonerSpellIds.map(Number) : [];
-        builds.push({
-            source: 'riot',
-            variant: builds.length,
-            position: normalizePosition(page.position) || position,
-            primaryStyleId,
-            subStyleId,
-            selectedPerkIds: perks,
-            spells: spells.length === 2 ? spells : null,
-            winRate: null,
-            pickRate: null,
-            games: null,
-            items: null
-        });
-    }
-    return builds;
-}
