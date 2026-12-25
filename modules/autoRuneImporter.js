@@ -537,8 +537,10 @@ async function applyItemSet(build) {
     const summoner = await Utils.LCU.get('/lol-summoner/v1/current-summoner');
     if (!summoner?.summonerId) return false;
     const url = `/lol-item-sets/v1/item-sets/${summoner.summonerId}/sets`;
-    const current = await Utils.LCU.get(url).catch(() => null);
-    const sets = (Array.isArray(current?.itemSets) ? current.itemSets : []).filter(s =>
+    // The PUT replaces every set the user has, so a read that did not return them must stop here.
+    const current = await Utils.LCU.get(url);
+    if (!Array.isArray(current?.itemSets)) throw new Error('item sets could not be read');
+    const sets = current.itemSets.filter(s =>
         s.uid !== ITEM_SET_UID && s.uid !== LEGACY_ITEM_SET_UID && !s.title?.startsWith(LEGACY_PAGE_PREFIX));
 
     const champName = Utils.GameData?.Assets?.getChampionName?.(champId) || `Champion ${champId}`;
@@ -556,7 +558,7 @@ async function applyItemSet(build) {
     });
 
     await Utils.LCU.put(url, {
-        accountId: current?.accountId ?? summoner.accountId,
+        accountId: current.accountId ?? summoner.accountId,
         itemSets: sets,
         timestamp: Date.now()
     });
@@ -597,7 +599,8 @@ async function autoApply(builds) {
     const runes = builds.find(b => b.kind === 'runes');
     const items = importItemSets && builds.find(b => b.kind === 'items');
     if (runes) await applyBuild(runes);
-    if (items) await applyBuild(items);
+    // A reroll during the rune apply must not let the old champion's set replace the new one.
+    if (items && items.championId === currentChampionId) await applyBuild(items);
 }
 
 export async function applyBuild(build, silent = false) {

@@ -1,5 +1,5 @@
 // One entry per widget behaviour; each gets a fresh instance of the importer module.
-import { calls, logs, lcu, lcuFail, store, reset, emit } from './stub.js';
+import { calls, logs, lcu, lcuFail, lcuDelay, store, reset, emit } from './stub.js';
 
 const realFetch = window.fetch.bind(window);
 const fixture = async (name) => (await realFetch(`/test/fixtures/autoRune/${name}`)).json();
@@ -16,6 +16,7 @@ const SETS_URL = '/lol-item-sets/v1/item-sets/1/sets';
 const ROUTES = {
     [`${OPGG}/ranked/103/MID`]: { body: await fixture('opgg_ranked_103_MID.json') },
     [`${OPGG}/urf/22/NONE`]: { body: await fixture('opgg_urf_22.json') },
+    [`${OPGG}/urf/4/NONE`]: { body: await fixture('opgg_urf_4.json') },
     [`${OPGG}/arena/145`]: { body: await fixture('opgg_arena_145.json') },
     [`${OPGG}/arena/4`]: { body: await fixture('opgg_arena_4.json') },
     [`${UGG}/overview/16_24/normal_aram/103/1.5.0.json`]: { body: await fixture('ugg_aram_103.json') },
@@ -53,8 +54,9 @@ function setGame({ mode = 'CLASSIC', queueId = 420, ...rest }) {
 
 let instance = 0;
 let current = null;
-async function start({ settings = {}, overrides = {}, ...game }) {
+async function start({ settings = {}, overrides = {}, delays = {}, ...game }) {
     reset();
+    Object.assign(lcuDelay, delays);
     requests = [];
     routes = { ...ROUTES, ...overrides };
     Object.assign(store, settings);
@@ -249,4 +251,32 @@ await scenario('ranked-unchanged', async () => {
     eq(set.title, 'Hex: Champ103 (OP.GG)', 'title');
     eq(set.associatedMaps, [11], 'maps');
     eq(set.blocks.map(b => b.type), ['Starting Items', 'Core Build', 'Situational & Late Game', 'Consumables & Elixirs'], 'blocks');
+});
+
+// A PUT replaces every item set, so none may follow a read that did not return them.
+for (const [name, sets] of [['sets-read-fails', undefined], ['sets-read-empty', {}]]) {
+    await scenario(name, async () => {
+        await start(ARENA);
+        if (sets) lcu[SETS_URL] = sets;
+        else delete lcu[SETS_URL];
+        await click('.srw-item-card');
+        eq(itemSetWrites().length, 0, 'item set writes');
+        eq(toasts('toastError'), ['Could not add the item set.'], 'error toast');
+        eq($$('.srw-build-card.applied').length, 0, 'applied cards');
+    });
+}
+
+await scenario('ranked-sets-read-fails', async () => {
+    await start({ champ: 103, position: 'middle' });
+    delete lcu[SETS_URL];
+    await click('.srw-build-card');
+    eq(itemSetWrites().length, 0, 'item set writes');
+    eq(toasts('toastWarn'), ['Applied Keystone + Sorcery runes, but not: item set'], 'warning toast');
+});
+
+await scenario('reroll-during-auto-apply', async () => {
+    await start({ ...URF, settings: { autoApplyOnLock: true }, delays: { '/lol-champ-select/v1/session/my-selection': 1500 } });
+    emit('/lol-champ-select/v1/session', session({ champ: 4 }));
+    await sleep(4000);
+    eq(itemSetWrites().map(w => ownSet(w).associatedChampions), [[4]], 'item sets written');
 });

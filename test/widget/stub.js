@@ -5,6 +5,7 @@ export const calls = [];     // LCU writes: [method, uri, body]
 export const logs = [];      // Debug and Toast messages: [level, ...text]
 export const lcu = {};       // LCU GET responses by uri
 export const lcuFail = new Set();   // uris whose writes reject
+export const lcuDelay = {};         // write delay in ms by uri
 export const store = {};
 const observers = new Map();
 
@@ -13,7 +14,7 @@ export function reset() {
     logs.length = 0;
     lcuFail.clear();
     observers.clear();
-    for (const bag of [lcu, store]) for (const key of Object.keys(bag)) delete bag[key];
+    for (const bag of [lcu, lcuDelay, store]) for (const key of Object.keys(bag)) delete bag[key];
 }
 
 export const emit = (uri, data) => observers.get(uri)?.({ data });
@@ -21,6 +22,7 @@ export const emit = (uri, data) => observers.get(uri)?.({ data });
 const log = (level) => (...args) => logs.push([level, ...args.map(a => String(a?.stack || a))]);
 const write = (method) => async (uri, body) => {
     calls.push([method, uri, body]);
+    if (lcuDelay[uri]) await new Promise(resolve => setTimeout(resolve, lcuDelay[uri]));
     if (lcuFail.has(uri)) throw new Error(`500 ${uri}`);
     return null;
 };
