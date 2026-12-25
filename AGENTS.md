@@ -38,4 +38,9 @@
   - `POST /lol-perks/v1/pages` returns 200 and makes the new page current. At the page limit it returns 400 "Max pages reached".
   - `PUT /lol-perks/v1/pages/{id}` returns 201. `PUT /lol-perks/v1/currentpage` takes a bare id body and returns 201.
   - `/lol-item-sets/v1/item-sets/{summonerId|accountId}/sets` both return the same sets.
-- Run the parser tests with `node --test test/autoRuneSources.test.mjs`.
+- Run the parser tests with `node --test test/autoRuneSources.test.mjs test/autoRuneItemBuilds.test.mjs test/autoRuneModes.test.mjs`, and the widget tests (headless Edge, no League client) with `node test/widget/run.mjs`.
+- Fun-mode item cards classify a core by item `categories` (`itemPlaystyles`): AD and tank count only for items that are not crit, on-hit or AP. Counting them always made crit cores "AD" and damage cores "tank", since those items also carry `Damage` or `Health` (50 champions each in URF and Arena, 2026-12-25).
+- Fun-mode item sets, checked in a live match on 2026-12-25:
+  - `/lol-game-queues/v1/queues` `gameMode` values match `modes.js` for queues 420, 450, 480, 900, 1700, 1750, 1900, 2400, 2450, 3140, 3270 and 3280.
+  - The client stores Arena item ids in an item set with `associatedMaps: [30]` and returns them unchanged. Whether the Arena shop shows the set is not checked yet.
+  - The worktree's modules import in the client page from `https://plugins/Hex-Manager/.claude/worktrees/{name}/`, so new code can be run live before it is merged. Restore `window.Utils` afterwards.
