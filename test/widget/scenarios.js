@@ -14,6 +14,7 @@ const UGG = 'https://stats2.u.gg/lol/1.5';
 const VERSIONS_URL = 'https://static.bigbrain.gg/assets/lol/riot_patch_update/prod/ugg/ugg-api-versions.json';
 const ARAMGG = (id) => `https://data.dtodo.cn/api/v1/en/champions/${id}.json`;
 const ARAMGG_BODY = await fixture('aramgg_4.json');
+const ARAMGG_CONFIG = 'https://data.dtodo.cn/api/v1/en/config.json';
 const SETS_URL = '/lol-item-sets/v1/item-sets/1/sets';
 const ROUTES = {
     [`${OPGG}/ranked/103/MID`]: { body: await fixture('opgg_ranked_103_MID.json') },
@@ -23,6 +24,7 @@ const ROUTES = {
     [`${OPGG}/arena/4`]: { body: await fixture('opgg_arena_4.json') },
     [`${UGG}/overview/16_24/normal_aram/103/1.5.0.json`]: { body: await fixture('ugg_aram_103.json') },
     [VERSIONS_URL]: { body: VERSIONS },
+    [ARAMGG_CONFIG]: { body: { dataVersion: '16.24.5' } },
     [ARAMGG(4)]: { body: ARAMGG_BODY },
     [`${OPGG}/aram/4/NONE`]: { body: await fixture('opgg_aram_4.json') }
 };
@@ -419,4 +421,74 @@ await scenario('mayhem-fill-fails', async () => {
     await start({ ...MAYHEM, ...KEYED, champ: 4, overrides: { [`${OPGG}/aram/4/NONE`]: { fail: true } } });
     eq(names('.srw-item-card'), ['AP', 'On-hit'], 'cards');
     eq(notices(), 'Data from patch 16.24', 'notices');
+});
+
+const ARENA_URL = `${OPGG}/arena/145`;
+const cached = () => Object.values(store.buildCache || {});
+// A client restart: a new module instance over the same store.
+async function restart(game, change = () => {}) {
+    const saved = JSON.parse(JSON.stringify(store));
+    change(saved.buildCache || {});
+    current.unload();
+    await start({ ...game, settings: saved });
+}
+const each = (change) => (cache) => Object.values(cache).forEach(change);
+const hours = (count) => count * 60 * 60 * 1000;
+
+await scenario('cache-survives-restart', async () => {
+    await start(ARENA);
+    eq(cached().length, 1, 'stored entries');
+    // Translated text is made on load, so a language change applies to stored builds too.
+    check(!/"(name|sourceLabel)"/.test(JSON.stringify(cached())), 'names in the build cache');
+    await restart(ARENA);
+    eq(requestsFor(ARENA_URL), 0, 'requests after the restart');
+    eq(names('.srw-item-card'), ['On-hit', 'Crit'], 'cards');
+    eq(notices(), 'Data from patch 16.24', 'notice');
+});
+
+for (const [name, change] of [
+    ['cache-new-patch', e => { e.stamp = '16_23'; }],
+    ['cache-expired', e => { e.savedAt -= hours(25); }],
+    ['cache-old-format', e => { e.v = 0; }]
+]) {
+    await scenario(name, async () => {
+        await start(ARENA);
+        await restart(ARENA, each(change));
+        eq(requestsFor(ARENA_URL), 1, 'requests');
+    });
+}
+
+await scenario('cache-version-check-fails', async () => {
+    await start(ARENA);
+    const saved = JSON.parse(JSON.stringify(store));
+    current.unload();
+    await start({ ...ARENA, settings: saved, overrides: { [VERSIONS_URL]: { fail: true } } });
+    eq(requestsFor(ARENA_URL), 0, 'requests');
+    eq($$('.srw-item-card').length, 2, 'cards');
+});
+
+await scenario('cache-aramgg', async () => {
+    const game = { ...MAYHEM, champ: 4 };
+    await start({ ...game, ...KEYED });
+    check(!JSON.stringify(store.buildCache).includes('test-key'), 'key in the build cache');
+    await restart(game, each(e => { e.savedAt -= hours(48); }));
+    eq(requestsFor(ARAMGG(4)), 0, 'requests with the same data version');
+    eq(names('.srw-item-card'), ['AP', 'On-hit', 'Crit ARAM'], 'cards');
+    await restart(game, each(e => { e.stamp = '16.24.4'; }));
+    eq(requestsFor(ARAMGG(4)), 1, 'requests after a new data version');
+});
+
+await scenario('cache-skips-failures', async () => {
+    await start({ ...MAYHEM, ...KEYED, champ: 4, overrides: { [`${OPGG}/aram/4/NONE`]: { fail: true } } });
+    eq(cached().length, 0, 'entries after a failed fill');
+    await start({ ...MAYHEM, ...KEYED, overrides: { [ARAMGG(103)]: { status: 429, body: {} } } });
+    eq(cached().length, 0, 'entries after a failed request');
+});
+
+await scenario('cache-limit', async () => {
+    const old = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`old_${i}`, { v: 1, stamp: 'x', savedAt: i + 1, result: {} }]));
+    await start({ ...ARENA, settings: { buildCache: old } });
+    const keys = Object.keys(store.buildCache);
+    eq(keys.length, 150, 'entries');
+    check(!keys.includes('old_0') && keys.includes('old_1'), 'the oldest entry is dropped');
 });

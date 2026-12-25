@@ -28,7 +28,7 @@ const write = (method) => async (uri, body) => {
 };
 
 export default {
-    Store: { get: (_, key) => store[key], set: (_, key, value) => { store[key] = value; } },
+    Store: { get: (_, key) => store[key], set: (_, key, value) => { store[key] = JSON.parse(JSON.stringify(value)); } },
     Debug: { log: log('log'), warn: log('warn'), error: log('error') },
     Toast: { success: log('toast'), error: log('toastError'), warning: log('toastWarn'), info: log('toastInfo') },
     GameData: { Assets: { getChampionName: (id) => `Champ${id}` } },

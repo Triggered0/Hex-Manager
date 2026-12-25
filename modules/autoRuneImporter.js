@@ -22,7 +22,7 @@ import {
     uggMainPosition,
     uggPatches
 } from './autoRune/sources.js';
-import { aramggUrl, parseAramggItemBuilds, parseOpggAramItemBuilds, parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
+import { ARAMGG_CONFIG_URL, aramggUrl, parseAramggItemBuilds, parseOpggAramItemBuilds, parseOpggItemBuilds, parseUggItemBuild } from './autoRune/itemBuilds.js';
 import { isItemMode, isOlderPatch, modeHasRunes, modeMapId, modeSources, resolveMode } from './autoRune/modes.js';
 
 const MODULE_KEY = 'autoRuneImporter';
@@ -71,6 +71,11 @@ let currentPhase = null;
 
 // In-memory runtime cache for the entire client session
 const buildsCache = new Map();
+// The same results across client restarts, unprocessed, in the module's store.
+const BUILD_CACHE = 'buildCache';
+const BUILD_CACHE_VERSION = 1;
+const BUILD_CACHE_MAX = 150;
+const BUILD_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 // Style definitions & Metadata
 const PERK_STYLES = {
@@ -381,12 +386,11 @@ async function loadOpggModeBuilds(mode, champId) {
         fetchJson(opggModeUrl(mode, champId))
     ]);
     const runes = styles ? parseOpgg(json, { styles, position: '' }).map(b => ({ ...b, items: null })) : [];
-    const builds = [
-        ...runes.map(raw => decorateBuild(raw, champId)),
-        ...parseOpggItemBuilds(json, { itemsById: items }).map(raw => decorateItemBuild(raw, champId, mode))
-    ];
-    const patch = json?.meta?.version || null;
-    return { builds, patch, notices: patch ? [await patchNotice(patch)] : [] };
+    return {
+        raws: [...runes, ...parseOpggItemBuilds(json, { itemsById: items })],
+        patch: json?.meta?.version || null,
+        notices: []
+    };
 }
 
 // Mayhem: U.GG has no Mayhem item data, so this is its normal ARAM file, labelled as such.
@@ -394,12 +398,11 @@ async function loadUggMayhemBuilds(champId) {
     const items = await ensureItemData();
     for (const key of (await ensureUggPatches()).slice(0, 2)) {
         const json = await fetchJson(uggBuildUrl(key, champId, 'ARAM')).catch(() => null);
-        const builds = parseUggItemBuild(json, { itemsById: items }).map(raw => decorateItemBuild(raw, champId, 'mayhem'));
-        if (!builds.length) continue;
-        const patch = key.replace('_', '.');
-        return { builds, patch, notices: [t('Normal ARAM data, not Mayhem.'), await patchNotice(patch)] };
+        const raws = parseUggItemBuild(json, { itemsById: items });
+        if (!raws.length) continue;
+        return { raws, patch: key.replace('_', '.'), notices: ['Normal ARAM data, not Mayhem.'] };
     }
-    return { builds: [], patch: null, notices: [] };
+    return { raws: [], patch: null, notices: [] };
 }
 
 const ARAMGG_ERRORS = {
@@ -419,10 +422,11 @@ async function loadAramggBuilds(champId) {
         // The status only: a fetch error text can quote the request headers.
         Utils.Debug.warn(`[AutoRune] aramgg request failed (${e.status || 'network'})`);
         const fallback = await loadUggMayhemBuilds(champId);
-        const message = t(ARAMGG_ERRORS[e.status] || 'Could not reach aramgg. Showing normal ARAM data.');
+        const message = ARAMGG_ERRORS[e.status] || 'Could not reach aramgg. Showing normal ARAM data.';
         return { ...fallback, notices: [message, ...fallback.notices], keep: false };
     }
     const mayhem = parseAramggItemBuilds(json, { itemsById: items });
+    let persist = true;
     const fill = await fetchJson(opggBuildUrl(champId, 'ARAM'))
         .then(aram => parseOpggAramItemBuilds(aram, {
             itemsById: items,
@@ -431,15 +435,65 @@ async function loadAramggBuilds(champId) {
         }))
         .catch((e) => {
             Utils.Debug.warn('[AutoRune] ARAM fill-in failed:', e);
+            persist = false;
             return [];
         });
     const added = fill.slice(0, MAX_MAYHEM_CARDS - mayhem.length);
-    const builds = [...mayhem, ...added].map(raw => decorateItemBuild(raw, champId, 'mayhem'));
-    const patch = json?.meta?.gamePatch || null;
-    const notices = added.length ? [t('Playstyles marked ARAM use normal ARAM data.')] : [];
-    if (patch) notices.push(await patchNotice(patch));
     // An answer costs credits, so it is kept even when it holds no playstyle.
-    return { builds, patch, notices, keep: true };
+    return {
+        raws: [...mayhem, ...added],
+        patch: json?.meta?.gamePatch || null,
+        notices: added.length ? ['Playstyles marked ARAM use normal ARAM data.'] : [],
+        keep: true,
+        persist
+    };
+}
+
+async function fetchBuilds(mode, champId, position, source) {
+    if (mode === 'urf' || mode === 'arena') return loadOpggModeBuilds(mode, champId);
+    if (mode === 'mayhem') return source === 'aramgg' ? loadAramggBuilds(champId) : loadUggMayhemBuilds(champId);
+    const fetcher = SOURCE_FETCHERS[source];
+    return { raws: fetcher ? await fetcher(champId, position) : [], patch: null, notices: [] };
+}
+
+// Names, icons and notices are made on every load, so stored builds follow the client language.
+async function presentBuilds({ raws, patch, notices }, mode, champId) {
+    if (raws.some(raw => raw.kind === 'items')) await ensureItemData();
+    if (raws.some(raw => raw.kind !== 'items')) await ensurePerkData();
+    const builds = raws.map(raw => raw.kind === 'items' ? decorateItemBuild(raw, champId, mode) : decorateBuild(raw, champId));
+    const shown = notices.map(key => t(key));
+    if (patch) shown.push(await patchNotice(patch));
+    return { builds, patch, notices: shown };
+}
+
+// What stored builds were made from: aramgg's data version, or the live patch. null when unreadable.
+async function dataStamp(source) {
+    try {
+        if (source === 'aramgg') return (await fetchJson(ARAMGG_CONFIG_URL))?.dataVersion || null;
+        return (await ensureUggPatches())[0] || null;
+    } catch (e) {
+        Utils.Debug.warn('[AutoRune] Data version check failed:', e);
+        return null;
+    }
+}
+
+function readStored(key, source, stamp) {
+    const entry = Utils.Store.get(MODULE_KEY, BUILD_CACHE)?.[key];
+    if (entry?.v !== BUILD_CACHE_VERSION) return null;
+    if (stamp && entry.stamp !== stamp) return null;
+    // Win rates move within a patch; aramgg says itself when its data changes.
+    if (source !== 'aramgg' && Date.now() - entry.savedAt > BUILD_CACHE_TTL_MS) return null;
+    return entry.result;
+}
+
+function writeStored(key, stamp, { raws, patch, notices }) {
+    const cache = {
+        ...Utils.Store.get(MODULE_KEY, BUILD_CACHE),
+        [key]: { v: BUILD_CACHE_VERSION, stamp, savedAt: Date.now(), result: { raws, patch, notices } }
+    };
+    const oldestFirst = Object.keys(cache).sort((a, b) => cache[a].savedAt - cache[b].savedAt);
+    oldestFirst.slice(0, Math.max(0, oldestFirst.length - BUILD_CACHE_MAX)).forEach(k => delete cache[k]);
+    Utils.Store.set(MODULE_KEY, BUILD_CACHE, cache);
 }
 
 function buildsCacheKey(mode, champId, position, source) {
@@ -451,17 +505,16 @@ async function loadBuilds(mode, champId, position, source) {
     const key = buildsCacheKey(mode, champId, position, source);
     if (buildsCache.has(key)) return buildsCache.get(key);
 
-    let result;
-    if (mode === 'urf' || mode === 'arena') {
-        result = await loadOpggModeBuilds(mode, champId);
-    } else if (mode === 'mayhem') {
-        result = source === 'aramgg' ? await loadAramggBuilds(champId) : await loadUggMayhemBuilds(champId);
-    } else {
-        const fetcher = SOURCE_FETCHERS[source];
-        const raws = fetcher ? await fetcher(champId, position) : [];
-        result = { builds: raws.map(raw => decorateBuild(raw, champId)), patch: null, notices: [] };
-    }
-    if (result.keep ?? result.builds.length > 0) buildsCache.set(key, result);
+    // Riot's pages come from the client itself, so storing them saves nothing.
+    const storable = source !== 'riot';
+    const stamp = storable ? await dataStamp(source) : null;
+    const stored = storable ? readStored(key, source, stamp) : null;
+    const fetched = stored || await fetchBuilds(mode, champId, position, source);
+    const keep = Boolean(stored) || (fetched.keep ?? fetched.raws.length > 0);
+    if (!stored && stamp && keep && (fetched.persist ?? true)) writeStored(key, stamp, fetched);
+
+    const result = await presentBuilds(fetched, mode, champId);
+    if (keep) buildsCache.set(key, result);
     return result;
 }
 

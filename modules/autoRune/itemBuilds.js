@@ -160,6 +160,9 @@ function singleItemBuilds(rows, { itemsById, source, boots, skip = [] }) {
         });
 }
 
+// Free and keyless; its dataVersion says when stored aramgg answers are out of date.
+export const ARAMGG_CONFIG_URL = 'https://data.dtodo.cn/api/v1/en/config.json';
+
 export function parseAramggItemBuilds(json, { itemsById }) {
     if (!Array.isArray(json?.data?.items)) return [];
     const rows = json.data.items.map(i => ({ id: i.id, isBoots: i.isBoots, games: i.stats?.games, winRate: i.stats?.winRate }));
