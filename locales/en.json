@@ -665,5 +665,8 @@
   "Data from patch {{patch}}": "Data from patch {{patch}}",
   "Data from patch {{patch}}, older than the live patch {{live}}": "Data from patch {{patch}}, older than the live patch {{live}}",
   "Normal ARAM data, not Mayhem.": "Normal ARAM data, not Mayhem.",
-  "{{source}} has no item data for this champion.": "{{source}} has no item data for this champion."
+  "{{source}} has no item data for this champion.": "{{source}} has no item data for this champion.",
+  "Boots": "Boots",
+  "Added item set: {{name}} ({{source}})": "Added item set: {{name}} ({{source}})",
+  "Could not add the item set.": "Could not add the item set."
 }

@@ -722,5 +722,8 @@
   "Data from patch {{patch}}": "Veri yaması: {{patch}}",
   "Data from patch {{patch}}, older than the live patch {{live}}": "Veri yaması: {{patch}}, güncel yamadan ({{live}}) eski",
   "Normal ARAM data, not Mayhem.": "Normal ARAM verisi, Mayhem verisi değil.",
-  "{{source}} has no item data for this champion.": "{{source}} bu şampiyon için eşya verisi sunmuyor."
+  "{{source}} has no item data for this champion.": "{{source}} bu şampiyon için eşya verisi sunmuyor.",
+  "Boots": "Botlar",
+  "Added item set: {{name}} ({{source}})": "Eşya seti eklendi: {{name}} ({{source}})",
+  "Could not add the item set.": "Eşya seti eklenemedi."
 }

@@ -58,7 +58,8 @@ let queueInfoPromise = Promise.resolve();
 let activeSource = 'opgg';
 let currentBuilds = [];
 let currentNotices = [];
-let appliedBuildId = null;
+// Runes and item-only builds are applied independently, so URF can have one of each.
+let appliedIds = {};
 // Champion the current game was auto-applied for; ARAM rerolls and swaps change it after lock.
 let autoAppliedChampionId = 0;
 let lastGameId = null;
@@ -510,6 +511,7 @@ async function applySummonerSpells(spell1Id, spell2Id) {
 function getItemBlocksForBuild(build) {
     const items = build?.items;
     if (!items) return [];
+    const isItemBuild = build.kind === 'items';
 
     const toEntries = (ids) => {
         const counts = new Map();
@@ -517,15 +519,18 @@ function getItemBlocksForBuild(build) {
         return [...counts].map(([id, count]) => ({ id: String(id), count }));
     };
 
+    // Item-only builds list three boot options, so those get their own block. Arena sells no consumables.
     return [
         { type: t('Starting Items'), items: toEntries(items.starter) },
-        { type: t('Core Build'), items: toEntries([...items.core, ...items.boots]) },
+        { type: t('Core Build'), items: toEntries(isItemBuild ? items.core : [...items.core, ...items.boots]) },
+        { type: t('Boots'), items: toEntries(isItemBuild ? items.boots : []) },
         { type: t('Situational & Late Game'), items: toEntries(items.late) },
-        { type: t('Consumables & Elixirs'), items: toEntries([2003, 2055, 2138, 2139, 2140]) }
+        { type: t('Consumables & Elixirs'), items: toEntries(build.mapId === 30 ? [] : [2003, 2055, 2138, 2139, 2140]) }
     ].filter(block => block.items.length > 0 && block.type);
 }
 
-async function applyItemSet(champId, build) {
+async function applyItemSet(build) {
+    const champId = build.championId;
     const blocks = getItemBlocksForBuild(build);
     if (!champId || blocks.length === 0) return false;
 
@@ -537,10 +542,11 @@ async function applyItemSet(champId, build) {
         s.uid !== ITEM_SET_UID && s.uid !== LEGACY_ITEM_SET_UID && !s.title?.startsWith(LEGACY_PAGE_PREFIX));
 
     const champName = Utils.GameData?.Assets?.getChampionName?.(champId) || `Champion ${champId}`;
+    const playstyle = build.kind === 'items' ? ` ${build.name}` : '';
     sets.push({
-        title: `${PAGE_PREFIX}${champName} (${build.sourceLabel})`,
+        title: `${PAGE_PREFIX}${champName}${playstyle} (${build.sourceLabel})`,
         associatedChampions: [Number(champId)],
-        associatedMaps: build.position === 'ARAM' ? [12] : [11],
+        associatedMaps: [build.mapId],
         blocks,
         preferredItemSlots: [],
         sortorder: 0,
@@ -557,14 +563,52 @@ async function applyItemSet(champId, build) {
     return true;
 }
 
+const TOAST_OPTIONS = { duration: 4000, closable: true, position: 'bottom-right' };
+
+function markApplied(build) {
+    appliedIds[build.kind] = build.id;
+    updateWidgetActiveState();
+    playHextechChime();
+
+    if (autoCollapseOnApply && widgetElement) {
+        setTimeout(() => {
+            setCollapsed(true);
+        }, 1200);
+    }
+}
+
+// An item-only build leaves rune pages and summoner spells alone.
+async function applyItemBuild(build, silent) {
+    const added = await applyItemSet(build).catch((e) => {
+        Utils.Debug.error('[AutoRune] Failed to apply item set:', e);
+        return false;
+    });
+    if (!added) {
+        if (!silent) Utils.Toast.error(t('Could not add the item set.'), TOAST_OPTIONS);
+        return false;
+    }
+    markApplied(build);
+    if (!silent) Utils.Toast.success(t('Added item set: {{name}} ({{source}})', { name: build.name, source: build.sourceLabel }), TOAST_OPTIONS);
+    return true;
+}
+
+// The top card of each kind. Item-only builds obey the item set setting here; a click does not.
+async function autoApply(builds) {
+    const runes = builds.find(b => b.kind === 'runes');
+    const items = importItemSets && builds.find(b => b.kind === 'items');
+    if (runes) await applyBuild(runes);
+    if (items) await applyBuild(items);
+}
+
 export async function applyBuild(build, silent = false) {
     if (!build) return false;
+    if (build.kind === 'items') return applyItemBuild(build, silent);
 
     try {
         await applyRunePage(build);
     } catch (e) {
         Utils.Debug.error('[AutoRune] Failed to apply rune page:', e);
-        if (!silent) Utils.Toast.error(t('Could not apply the rune page.'), { duration: 4000, closable: true, position: 'bottom-right' });
+        if (!silent) Utils.Toast.error(t('Could not apply the rune page.'), TOAST_OPTIONS);
         return false;
     }
 
@@ -576,28 +620,19 @@ export async function applyBuild(build, silent = false) {
         });
     }
     if (importItemSets && build.items) {
-        await applyItemSet(currentChampionId, build).catch((e) => {
+        await applyItemSet(build).catch((e) => {
             Utils.Debug.error('[AutoRune] Failed to apply item set:', e);
             failed.push(t('item set'));
         });
     }
 
-    appliedBuildId = build.id;
-    updateWidgetActiveState();
-    playHextechChime();
-
-    if (autoCollapseOnApply && widgetElement) {
-        setTimeout(() => {
-            setCollapsed(true);
-        }, 1200);
-    }
+    markApplied(build);
 
     if (!silent) {
-        const toastOptions = { duration: 4000, closable: true, position: 'bottom-right' };
         if (failed.length) {
-            Utils.Toast.warning(t('Applied {{name}} runes, but not: {{failed}}', { name: build.name, failed: failed.join(', ') }), toastOptions);
+            Utils.Toast.warning(t('Applied {{name}} runes, but not: {{failed}}', { name: build.name, failed: failed.join(', ') }), TOAST_OPTIONS);
         } else {
-            Utils.Toast.success(t('Applied {{name}} from {{source}}', { name: build.name, source: build.sourceLabel }), toastOptions);
+            Utils.Toast.success(t('Applied {{name}} from {{source}}', { name: build.name, source: build.sourceLabel }), TOAST_OPTIONS);
         }
     }
     return true;
@@ -959,7 +994,7 @@ function updateWidgetActiveState() {
     cards.forEach(card => {
         const id = card.getAttribute('data-build-id');
         const btn = card.querySelector('.srw-apply-btn');
-        if (id === appliedBuildId) {
+        if (Object.values(appliedIds).includes(id)) {
             card.classList.add('applied');
             if (btn) btn.textContent = t('✓ Active');
         } else {
@@ -1020,7 +1055,7 @@ function buildStatsHtml(b) {
 }
 
 function runeCardHtml(b) {
-    const isApplied = b.id === appliedBuildId;
+    const isApplied = appliedIds[b.kind] === b.id;
     const spell1 = getSpellData(b.summonerSpell1);
     const spell2 = getSpellData(b.summonerSpell2);
 
@@ -1048,7 +1083,7 @@ function runeCardHtml(b) {
 }
 
 function itemCardHtml(b) {
-    const isApplied = b.id === appliedBuildId;
+    const isApplied = appliedIds[b.kind] === b.id;
     const icons = b.items.core.map((id) => {
         const item = itemsById.get(id);
         return `<img class="srw-item-icon" src="${escapeHtml(item?.iconPath)}" title="${escapeHtml(item?.name)}">`;
@@ -1328,7 +1363,7 @@ async function onChampSelectSession(session) {
     if (isNewGame) {
         lastGameId = session.gameId;
         autoAppliedChampionId = 0;
-        appliedBuildId = null;
+        appliedIds = {};
         currentChampionId = 0;
         queueInfoPromise = refreshQueueInfo();
     }
@@ -1425,18 +1460,18 @@ async function onChampSelectSession(session) {
         // A role picked in the widget only lasts for the champion it was picked for.
         currentChampionId = champId;
         currentPosition = sessionPosition;
-        appliedBuildId = null;
+        appliedIds = {};
         currentBuilds = [];
         const builds = await refreshBuilds();
         if (builds?.length && isLocked && autoApplyOnLock && autoAppliedChampionId !== champId && champId === currentChampionId) {
             autoAppliedChampionId = champId;
-            applyBuild(builds[0], false);
+            autoApply(builds);
         }
     } else {
         if (!widgetElement) renderWidget(champId, currentPosition, currentBuilds);
         if (isLocked && autoApplyOnLock && autoAppliedChampionId !== champId && currentBuilds.length > 0) {
             autoAppliedChampionId = champId;
-            applyBuild(currentBuilds[0], false);
+            autoApply(currentBuilds);
         }
     }
 }

@@ -166,3 +166,87 @@ await scenario('source-reset', async () => {
     await sleep(500);
     eq(document.querySelector('.srw-source-pill.active')?.dataset.src, 'ugg', 'active tab');
 });
+
+const click = async (selector, index = 0) => {
+    const card = $$(selector)[index];
+    check(card, `no card ${selector} #${index}`);
+    card.click();
+    await sleep(300);
+};
+const sent = (method) => calls.filter(c => c[0] === method);
+const itemSetWrites = () => calls.filter(c => c[0] === 'PUT' && c[1] === SETS_URL);
+const ownSet = (write) => write[2].itemSets.find(s => s.uid === 'hex-autorune-itemset');
+const toasts = (level) => logs.filter(l => l[0] === level).map(l => l[1]);
+const block = (set, type) => set.blocks.find(b => b.type === type)?.items.map(i => i.id);
+
+await scenario('arena-apply', async () => {
+    await start(ARENA);
+    await click('.srw-item-card', 1);   // Crit
+    eq(itemSetWrites().length, 1, 'item set writes');
+    const set = ownSet(itemSetWrites()[0]);
+    eq(set.title, 'Hex: Champ145 Crit (OP.GG)', 'title');
+    eq(set.associatedMaps, [30], 'maps');
+    eq(set.associatedChampions, [145], 'champions');
+    eq(block(set, 'Core Build'), ['226676', '223031', '223036'], 'core ids');
+    eq(set.blocks.map(b => b.type), ['Core Build', 'Boots', 'Situational & Late Game'], 'blocks');
+    eq(itemSetWrites()[0][2].itemSets.map(s => s.uid), ['mine', 'hex-autorune-itemset'], 'sets');
+    eq(toasts('toast'), ['Added item set: Crit (OP.GG)'], 'toast');
+    eq(sent('POST').length + sent('PATCH').length, 0, 'rune or spell writes');
+    eq($$('.srw-item-card.applied .srw-build-name').map(el => el.textContent), ['Crit'], 'applied card');
+});
+
+await scenario('urf-apply-both', async () => {
+    await start(URF);
+    await click(RUNE_CARD);
+    await click('.srw-item-card');
+    eq(sent('POST').map(c => c[1]), ['/lol-perks/v1/pages'], 'rune page writes');
+    eq(sent('PATCH').length, 1, 'spell writes');
+    eq(itemSetWrites().length, 1, 'item set writes');
+    eq(ownSet(itemSetWrites()[0]).associatedMaps, [11], 'maps');
+    eq($$('.srw-build-card.applied').length, 2, 'applied cards');
+});
+
+await scenario('auto-apply-urf', async () => {
+    await start({ ...URF, settings: { autoApplyOnLock: true } });
+    emit('/lol-champ-select/v1/session', lcu['/lol-champ-select/v1/session']);
+    await sleep(300);
+    eq(sent('POST').length, 1, 'rune page writes');
+    eq(itemSetWrites().length, 1, 'item set writes');
+    eq(ownSet(itemSetWrites()[0]).title, 'Hex: Champ22 Crit (OP.GG)', 'title');
+    eq($$('.srw-build-card.applied').length, 2, 'applied cards');
+});
+
+await scenario('item-sets-off', async () => {
+    await start({ ...ARENA, settings: { autoApplyOnLock: true, importItemSets: false } });
+    eq(itemSetWrites().length, 0, 'auto-apply writes');
+    await click('.srw-item-card');
+    eq(itemSetWrites().length, 1, 'click writes');
+});
+
+await scenario('apply-fails', async () => {
+    await start(ARENA);
+    lcuFail.add(SETS_URL);
+    await click('.srw-item-card');
+    eq(toasts('toastError'), ['Could not add the item set.'], 'error toast');
+    eq(toasts('toast'), [], 'success toasts');
+    eq($$('.srw-build-card.applied').length, 0, 'applied cards');
+});
+
+await scenario('stale-champion', async () => {
+    await start({ ...ARENA, settings: { autoApplyOnLock: true }, overrides: { [`${OPGG}/arena/145`]: { ...ROUTES[`${OPGG}/arena/145`], delay: 1500 } } });
+    emit('/lol-champ-select/v1/session', session({ champ: 4 }));
+    await sleep(2000);
+    eq(names('.srw-item-card'), ['AP', 'AP', 'AP'], 'cards');
+    eq(itemSetWrites().map(w => ownSet(w).associatedChampions), [[4]], 'item sets written');
+});
+
+await scenario('ranked-unchanged', async () => {
+    await start({ champ: 103, position: 'middle' });
+    await click('.srw-build-card');
+    eq(sent('POST').map(c => c[1]), ['/lol-perks/v1/pages'], 'rune page writes');
+    eq(sent('PATCH').length, 1, 'spell writes');
+    const set = ownSet(itemSetWrites()[0]);
+    eq(set.title, 'Hex: Champ103 (OP.GG)', 'title');
+    eq(set.associatedMaps, [11], 'maps');
+    eq(set.blocks.map(b => b.type), ['Starting Items', 'Core Build', 'Situational & Late Game', 'Consumables & Elixirs'], 'blocks');
+});
