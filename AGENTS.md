@@ -47,5 +47,7 @@
 - aramgg keyed payload (`parseAramggItemBuilds`), read with champions 4, 103 and 145 on 2026-12-25:
   - `data.items[]` holds 25 single items with `id`, `isBoots` and `stats.{games, winRate, pickRate}` (rates 0-1); the patch is `meta.gamePatch`. `data.build` has no multi-item cores, and its `summonerSpells` and `skillOrders` are queue 450 (ARAM) data, so don't use them.
   - A single item counts from 1% of the champion's most played one; at that floor Twisted Fate gets AP and on-hit cards, and no crit card (2 crit items).
-  - Each champion costs 2 of the key's 200 daily credits, so successful answers are cached for the session.
+  - Each champion costs 2 of the key's 200 daily credits, so answers are stored across restarts until `config.json` (keyless, free) reports a new `dataVersion` (2026-12-25).
+- Build data is stored unprocessed under `autoRuneImporter.buildCache`, other sources until the live patch changes or 24 h pass. A parser change that alters the stored shape must bump `BUILD_CACHE_VERSION`, or users keep the old shape.
+- Applying an item card writes one item set per playstyle card (uid prefix `hex-autorune-item`). Twisted Fate has only two crit items in Mayhem data, so missing playstyles come from his normal ARAM items and are marked "ARAM" (2026-12-25).
   - The key is the user's: never log it, render it or commit it, and send it only to `data.dtodo.cn`.
